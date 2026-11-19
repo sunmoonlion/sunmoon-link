@@ -19,7 +19,7 @@ async function executor(): Promise<string> {
     const frame = JSON.parse(String(raw));
     if (frame.id === undefined) return;
     ws.send(JSON.stringify(frame.method === "initialize"
-      ? { id: frame.id, result: { environmentInfo: { executorVersion: "0.155.1" } } }
+      ? { id: frame.id, result: { environmentInfo: { executorVersion: "0.170.0" } } }
       : { id: frame.id, error: { code: -32004, message: "not found" } }));
   }));
   return `ws://127.0.0.1:${(server.address() as { port: number }).port}`;

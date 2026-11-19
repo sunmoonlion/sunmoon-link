@@ -1,4 +1,4 @@
-// Real Windows 0.155.1, no model/token/UAC. Positive controls must pass before
+// Real Windows 0.170.0, no model/token/UAC. Positive controls must pass before
 // an absent outside file can count as a denied attack. Not a mock OS sandbox.
 import fs from "node:fs";
 import os from "node:os";
@@ -89,7 +89,7 @@ describe.skipIf(process.platform !== "win32")("native Windows adversarial admiss
     expect((await call("fs/walk", { path: uri(root), options: { maxDepth: 2, maxDirectories: 100, maxEntries: 100, followDirectorySymlinks: false, pruneHiddenDirectories: false } })).result.entries.some((e: any) => e.path === uri(p))).toBe(true);
     expect((await call("fs/open", { path: uri(p), handleId: "h1" })).result.handleId).toBe("h1");
     expect((await call("fs/readBlock", { handleId: "h1", offset: 0, len: 100 })).result).toEqual({ chunk: "cG9zaXRpdmU=", eof: true });
-    // Captured from native Codex 0.155.1: an exactly full block is not EOF.
+    // Captured from native Codex 0.170.0: an exactly full block is not EOF.
     expect((await call("fs/readBlock", { handleId: "h1", offset: 0, len: 8 })).result).toEqual({ chunk: "cG9zaXRpdmU=", eof: false });
     expect((await call("fs/readBlock", { handleId: "h1", offset: 8, len: 1 })).result).toEqual({ chunk: "", eof: true });
     expect((await call("fs/readBlock", { handleId: "h1", offset: 0, len: 0 })).error).toEqual({ code: -32600, message: "file read block length must be between 1 and 1048576" });

@@ -20,7 +20,7 @@ const fileRoot = path.win32.dirname(uriToPath(writes[0].params.path, "win32")!);
 const ceiling = { sandbox: "workspace-write" as const, network: false };
 const decision = (frame: unknown, roots = [root]) => decide(frame, ceiling, roots, "win32");
 
-describe("captured Windows 0.155.1 frames", () => {
+describe("captured Windows 0.170.0 frames", () => {
   it("contains real initialize, initialized and dataBase64 fields", () => {
     expect(requests.find(f => f.method === "initialize").params.clientName).toBeTruthy();
     expect(requests.find(f => f.method === "initialized")).not.toHaveProperty("id");

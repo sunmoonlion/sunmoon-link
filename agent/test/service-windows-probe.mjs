@@ -21,7 +21,7 @@ const { WindowsTemporary, pinWindowsDirectories, runSandboxProbe } = await load(
 const { RelayClient } = await load('relayClient');
 const WebSocket = createRequire(path.join(app, 'package.json'))('ws');
 const helper = { node: process.execPath, script: path.join(app, 'native', 'helper.mjs') };
-const codex = locateCodex(); assert.equal(codex.version, '0.155.1');
+const codex = locateCodex(); assert.equal(codex.version, '0.170.0');
 const textFile = path.join(root, '中文测试.txt'), largeFile = path.join(root, 'large.bin');
 fs.writeFileSync(textFile, 'Windows service 中文 OK'); const original = Buffer.alloc(5*1024*1024, 211); fs.writeFileSync(largeFile, original);
 const temp = await WindowsTemporary.create(home, [root], helper);

@@ -41,7 +41,7 @@ describe.skipIf(process.platform !== "win32")("Windows CLI real lifecycle + loop
       await until(() => fs.existsSync(state) && JSON.parse(fs.readFileSync(state, "utf8")).relay.status === "connected");
       const first = JSON.parse(fs.readFileSync(state, "utf8")); expect(first.execServer.windowsSandbox.mode).toBe("unelevated"); expect(first.execServer.sandboxed).toBe(false); expect(first.execServer.protection).toBe("inner-sandbox+strict-protocol");
       control!.send(JSON.stringify({ type: "open", conn: "test-native-1" })); await until(() => !!data);
-      expect((await call("initialize", { clientName: "native-cli-test" })).result.environmentInfo.executorVersion).toBe("0.155.1"); data!.send(JSON.stringify({ method: "initialized", params: {} }));
+      expect((await call("initialize", { clientName: "native-cli-test" })).result.environmentInfo.executorVersion).toBe("0.170.0"); data!.send(JSON.stringify({ method: "initialized", params: {} }));
       const target = path.join(root, "via-relay.txt");
       expect((await call("fs/writeFile", { path: pathToFileURL(target).href, dataBase64: "YnJpZGdl" })).result).toEqual({});expect(fs.readFileSync(target, "utf8")).toBe("bridge");
       expect((await call("fs/readFile",{path:pathToFileURL(path.join(unchecked,"private.txt")).href})).error.code).toBe(-32001);
@@ -52,7 +52,7 @@ describe.skipIf(process.platform !== "win32")("Windows CLI real lifecycle + loop
       (sandbox.permissions.file_system.entries as any[]).push({ path: { type: "path", path: pathToFileURL(path.join(root, ".codex")).href }, access: "read", missing_path_behavior: "skip" });
       const request = { processId: "remote-1", metadata: { threadId, toolCallId: "native-lifecycle" }, argv: [globalThis.process.execPath, "-e", "require('fs').writeFileSync('command.txt','ran');require('fs').writeFileSync('env-check.json',JSON.stringify({home:process.env.CODEX_HOME,clientMarker:process.env.CODEX_CI??null,pathPresent:!!process.env.PATH}))"], tty: false,
         envPolicy: { inherit: "all", ignoreDefaultExcludes: true, exclude: ["CODEX_VERSION"], set: {}, includeOnly: [] },
-        env: { CODEX_THREAD_ID: threadId, CODEX_SESSION_ID: threadId, CODEX_VERSION: "0.155.1", CODEX_CI: "1", CODEX_SANDBOX_NETWORK_DISABLED: "1" }, cwd: pathToFileURL(root).href, sandbox };
+        env: { CODEX_THREAD_ID: threadId, CODEX_SESSION_ID: threadId, CODEX_VERSION: "0.170.0", CODEX_CI: "1", CODEX_SANDBOX_NETWORK_DISABLED: "1" }, cwd: pathToFileURL(root).href, sandbox };
       expect((await call("process/start", request)).result.sandboxType).toBe("windowsRestrictedToken"); await until(() => fs.existsSync(path.join(root, "command.txt")));
       await until(() => fs.existsSync(path.join(root, "env-check.json")));
       expect(JSON.parse(fs.readFileSync(path.join(root, "env-check.json"), "utf8"))).toEqual({ home: JSON.parse(fs.readFileSync(path.join(home, "config.json"), "utf8")).codexHome, clientMarker: null, pathPresent: true });
@@ -68,7 +68,7 @@ describe.skipIf(process.platform !== "win32")("Windows CLI real lifecycle + loop
       const second = JSON.parse(fs.readFileSync(state, "utf8")); expect(second.execServer.url).toBe(first.execServer.url); expect(second.execServer.generation).toBe(first.execServer.generation);expect(second.pid).toBe(first.pid);
       // A real descendant must disappear too, not merely the listening port.
       data = undefined; control!.send(JSON.stringify({ type: "open", conn: "test-native-2" })); await until(() => !!data);
-      expect((await call("initialize", { clientName: "native-cleanup-test" })).result.environmentInfo.executorVersion).toBe("0.155.1"); data!.send(JSON.stringify({ method: "initialized", params: {} }));
+      expect((await call("initialize", { clientName: "native-cleanup-test" })).result.environmentInfo.executorVersion).toBe("0.170.0"); data!.send(JSON.stringify({ method: "initialized", params: {} }));
       const marker = path.join(root, "descendants.json");
       const treeCode = "const c=require('child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});require('fs').writeFileSync('descendants.json',JSON.stringify({parent:process.pid,child:c.pid}));setInterval(()=>{},1000)";
       expect((await call("process/start", { ...request, processId: "tree", argv: [process.execPath, "-e", treeCode] })).result.sandboxType).toBe("windowsRestrictedToken");

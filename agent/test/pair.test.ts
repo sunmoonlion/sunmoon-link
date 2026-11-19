@@ -32,7 +32,7 @@ function harness(replies: PairResponse[]) {
     machineName: "desk",
     osName: "Windows",
     agentVersion: "0.2.2",
-    codexVersion: "0.155.1",
+    codexVersion: "0.170.0",
     configPath,
     secret: SECRET,
     post,

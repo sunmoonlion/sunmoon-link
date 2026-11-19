@@ -17,7 +17,7 @@ const clientFrame = () => {
   const threadId = "01a116d9-d2f4-77f3-8f14-4deb4d373f33";
   f.params.metadata = { threadId, toolCallId: "call_probe" };
   f.params.envPolicy = { inherit: "all", ignoreDefaultExcludes: true, exclude: ["CODEX_PERMISSION_PROFILE", "CODEX_VERSION", "CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS", "CODEX_PLUGIN_METRICS_OUTPUT"], set: {}, includeOnly: [] };
-  f.params.env = { CODEX_THREAD_ID: threadId, CODEX_SESSION_ID: threadId, CODEX_VERSION: "0.155.1", CODEX_CI: "1", CODEX_SANDBOX_NETWORK_DISABLED: "1", TERM: "dumb" };
+  f.params.env = { CODEX_THREAD_ID: threadId, CODEX_SESSION_ID: threadId, CODEX_VERSION: "0.170.0", CODEX_CI: "1", CODEX_SANDBOX_NETWORK_DISABLED: "1", TERM: "dumb" };
   f.params.sandbox.windowsSandboxPrivateDesktop = true;
   f.params.sandbox.windowsSandboxProxySettingsMode = "reconcile";
   f.params.pipeStdin = false;
@@ -74,7 +74,7 @@ describe("Windows strict protocol policy", () => {
     ];
     for (const edit of edits) { const f = clientFrame(); edit(f.params); expect(check(f).allow).toBe(false); }
   });
-  it("accepts the captured 0.155.1 client handshake and validates resumeSessionId", () => {
+  it("accepts the captured 0.170.0 client handshake and validates resumeSessionId", () => {
     const init = (resumeSessionId: unknown) => ({ id: 1, method: "initialize", params: { clientName: "codex-environment", resumeSessionId } });
     expect(check(init(null)).allow).toBe(true);
     expect(check(init("467deea9-3b76-4af0-9a7b-db781857cd19")).allow).toBe(true);

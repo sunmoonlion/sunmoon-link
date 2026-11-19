@@ -48,7 +48,7 @@ export async function detectWindowsSandbox(home: string, roots: readonly string[
   const helper = locateWindowsHelper();
   const codex = locateCodex();
   const version = spawnSync(codex.codexBin, ["--version"], { env: windowsEnvironment(home), encoding: "utf8", windowsHide: true, timeout: 10000 });
-  if (version.status !== 0 || version.stdout.trim() !== "codex-cli 0.155.1" || codex.version !== "0.155.1") throw new Error("Agent requires bundled Codex 0.155.1");
+  if (version.status !== 0 || version.stdout.trim() !== "codex-cli 0.170.0" || codex.version !== "0.170.0") throw new Error("Agent requires bundled Codex 0.170.0");
   const elevatedSetupForHome = fs.existsSync(path.join(home, ".sandbox-secrets"));
   const config = path.join(home, "config.toml");
   if (!fs.existsSync(config)) fs.writeFileSync(config, 'sandbox_mode="read-only"\napproval_policy="never"\n[windows]\nsandbox="unelevated"\n');

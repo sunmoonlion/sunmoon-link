@@ -12,7 +12,7 @@ import { locateCodex } from "../src/paths.js";
 import { freeLoopbackPort, waitForPort } from "../src/execServer.js";
 import { killWindowsTree, locateWindowsHelper, windowsEnvironment } from "../src/windowsRuntime.js";
 
-// Fields captured from real 0.155.1 cloud app-server's imported MCP request.
+// Fields captured from real 0.170.0 cloud app-server's imported MCP request.
 const packet = () => ({ id: 2, method: "http/request", params: {
   method: "POST", url: "http://127.0.0.1:48291/mcp", headers: [{ name: "content-type", value: "application/json" }],
   bodyBase64: Buffer.from('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}').toString("base64"),
@@ -73,7 +73,7 @@ describe.skipIf(process.platform !== "win32")("native pinned executor HTTP (isol
     const child = spawn(locateCodex().codexBin, ["exec-server", "--listen", url], { cwd: home, env: windowsEnvironment(home), stdio: ["pipe", "ignore", "ignore"], windowsHide: true });
     let ws: WebSocket | undefined, bridge: WindowsBridge | undefined;
     try {
-      expect(locateCodex().version).toBe("0.155.1");
+      expect(locateCodex().version).toBe("0.170.0");
       expect(await waitForPort(port, 10000, () => child.exitCode === null)).toBe(true);
       ws = new WebSocket(url);
       const frames: any[] = []; ws.on("message", raw => frames.push(JSON.parse(String(raw))));

@@ -22,7 +22,7 @@ const { ExecServer } = await load('execServer');
 const { WindowsTemporary, pinWindowsDirectories, runSandboxProbe, WindowsFiles, killWindowsTree } = await load('windowsRuntime');
 const { LocalProjects } = await load('localProjects');
 const helper = { node: process.execPath, script: path.join(app, 'native', 'helper.mjs') }, codex = locateCodex();
-assert.equal(codex.version, '0.155.1');
+assert.equal(codex.version, '0.170.0');
 const temp = await WindowsTemporary.create(home, [root], helper), release = await pinWindowsDirectories(helper, [root, home], home);
 const es = new ExecServer({ codexBin: codex.codexBin, bwrap: null, outerSandbox: false, roots: [root], codexHome: home, port: 0, windowsMode: 'unelevated', windowsTemporary: temp });
 const code = promise => promise.then(() => 'ok', error => error.code ?? String(error.message));

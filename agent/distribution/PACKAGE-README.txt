@@ -1,6 +1,6 @@
 SunMoonAI Windows agent — 0.3.0 candidate
 
-Official Node 24.19.0 + Codex 0.155.1 + JavaScript. No separately installed
+Official Node 24.19.0 + Codex 0.170.0 + JavaScript. No separately installed
 Node, npm, pnpm, Python or custom compiled executable is needed.
 Licenses are included. Windows 10/11 x64, current user's interactive session.
 

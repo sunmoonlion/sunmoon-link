@@ -15,7 +15,7 @@ describe("WindowsFiles not-found probe", () => {
         const frame = JSON.parse(String(raw));
         if (frame.id === undefined) return;
         if (frame.method === "initialize") {
-          ws.send(JSON.stringify({ id: frame.id, result: { environmentInfo: { executorVersion: "0.155.1" } } }));
+          ws.send(JSON.stringify({ id: frame.id, result: { environmentInfo: { executorVersion: "0.170.0" } } }));
         } else {
           ws.send(JSON.stringify({ id: frame.id, error: { code: -32004, message: "not found" } }));
         }

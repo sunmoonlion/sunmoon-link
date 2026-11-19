@@ -1,4 +1,4 @@
-// Stage 1b follow-up: native 0.155.1 contracts and malicious temp/config paths.
+// Stage 1b follow-up: native 0.170.0 contracts and malicious temp/config paths.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -65,7 +65,7 @@ describe.skipIf(process.platform !== "win32")("native Windows stage 1b follow-up
       const denied = await send("environmentConfig/read", params); expect(denied.reason).toBeTruthy(); expect(denied.response).not.toContain("other_canary");
     } finally { fs.unlinkSync(target); fs.writeFileSync(target, config); }
   });
-  it("projects confirmed HTTP MCP with the native 0.155.1 contract and no project settings", async () => {
+  it("projects confirmed HTTP MCP with the native 0.170.0 contract and no project settings", async () => {
     const servers = { stage2: { url: "https://stage2.invalid/mcp", enabled_tools: ["read"], tool_timeout_sec: 30 } };
     const target = path.join(home, "config.toml");
     fs.writeFileSync(target, ownedConfig("unelevated", servers));

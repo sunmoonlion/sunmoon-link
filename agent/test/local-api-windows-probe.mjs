@@ -23,7 +23,7 @@ const { LocalFiles } = await load('localFiles');
 const { TicketVerifier } = await load('ticket');
 const { startLocalApi } = await load('localApi');
 const helper={node:process.execPath,script:path.join(app,'native','helper.mjs')}, codex=locateCodex();
-assert.equal(codex.version,'0.155.1');
+assert.equal(codex.version,'0.170.0');
 const temp=await WindowsTemporary.create(home,[root],helper), release=await pinWindowsDirectories(helper,[root,home],home);
 const es=new ExecServer({codexBin:codex.codexBin,bwrap:null,outerSandbox:false,roots:[root],codexHome:home,port:0,windowsMode:'unelevated',windowsTemporary:temp});
 const cfg={...defaultConfig(),userId:'local-api-probe',roots:[root],codexHome:home};

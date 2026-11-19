@@ -70,7 +70,7 @@ describe("RelayClient", () => {
   afterEach(async () => { client?.stop(); await relay.close(); await es.close(); });
 
   function makeClient(over: Partial<ConstructorParameters<typeof RelayClient>[0]> = {}) {
-    client = new RelayClient({ relayUrl: `ws://127.0.0.1:${relay.port}`, userId: "u1", token: "t1", codexVersion: "0.155.1", softwareVersion: "test", localUrl: () => `ws://127.0.0.1:${es.port}`, ceiling: () => ({ sandbox: "workspace-write", network: false }), roots: () => [ROOT], ...over });
+    client = new RelayClient({ relayUrl: `ws://127.0.0.1:${relay.port}`, userId: "u1", token: "t1", codexVersion: "0.170.0", softwareVersion: "test", localUrl: () => `ws://127.0.0.1:${es.port}`, ceiling: () => ({ sandbox: "workspace-write", network: false }), roots: () => [ROOT], ...over });
     client.start();
     return client;
   }
@@ -79,7 +79,7 @@ describe("RelayClient", () => {
     makeClient();
     for (let i = 0; i < 50 && client.status !== "connected"; i++) await sleep(20);
     expect(client.status).toBe("connected");
-    expect(relay.hellos[0]).toMatchObject({ path: "/agent", type: "hello", role: "agent", user: "u1", token: "t1", codex: "0.155.1", proto: 1 });
+    expect(relay.hellos[0]).toMatchObject({ path: "/agent", type: "hello", role: "agent", user: "u1", token: "t1", codex: "0.170.0", proto: 1 });
     expect(relay.hellos[0].capabilities).toContain("service-v1");
   });
 

@@ -1,4 +1,4 @@
-// Pinned exec-server 0.155.1 request boundary. Linux keeps its existing policy.
+// Pinned exec-server 0.170.0 request boundary. Linux keeps its existing policy.
 import path from "node:path";
 import { isUnder, isUnderAny, uriToPath } from "./pathuri.js";
 import type { Ceiling, Decision } from "./filter.js";
@@ -12,7 +12,7 @@ export const isReservedWindowsEnv = (key: string): boolean => /^(?:CODEX|SUNMOON
 // They never become remote overrides of the executor's environment.
 export function isClientWindowsEnvAnnotation(p: any, key: string): boolean {
   const value = p.env?.[key];
-  if (key === "CODEX_VERSION") return value === "0.155.1";
+  if (key === "CODEX_VERSION") return value === "0.170.0";
   if (key === "CODEX_CI") return value === "1";
   if (key === "CODEX_SANDBOX_NETWORK_DISABLED") return value === "1" && p.sandbox?.permissions?.network === "restricted";
   if (["CODEX_THREAD_ID", "CODEX_SESSION_ID"].includes(key)) return uuid(p.metadata?.threadId) && value === p.metadata.threadId;
@@ -74,7 +74,7 @@ export function windowsDecision(frame: any, ceiling: Ceiling, roots: readonly st
   };
   if (method === "initialize") {
     if (!string(p.clientName)) return no("clientName required");
-    // 0.155.1 sends explicit null on a new connection; resumed IDs are UUIDs.
+    // 0.170.0 sends explicit null on a new connection; resumed IDs are UUIDs.
     if (p.resumeSessionId != null && !uuid(p.resumeSessionId)) return no("invalid resumeSessionId");
     return ok;
   }
@@ -144,7 +144,7 @@ export function windowsDecision(frame: any, ceiling: Ceiling, roots: readonly st
         if (["root", "minimal"].includes(special) && subpath == null && entry.access === "read") continue; // OS command runtime reads, not fs RPC reads.
         if (["tmpdir", "slash_tmp"].includes(special) && subpath == null && entry.access === "write" && temporary) {
           if (ceiling.sandbox === "read-only") return no("write permission exceeds local ceiling read-only");
-          // Windows 0.155.1 uses fixed TEMP/TMP for tmpdir; slash_tmp is inert.
+          // Windows 0.170.0 uses fixed TEMP/TMP for tmpdir; slash_tmp is inert.
           // The bridge validates the owned directory and executor environment.
           continue;
         }

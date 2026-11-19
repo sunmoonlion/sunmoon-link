@@ -73,7 +73,7 @@ export class LocalRpc {
       ws.once("open", () => { clearTimeout(timer); resolve(); }); ws.once("error", () => { clearTimeout(timer); reject(new Error("executor connection failed")); });
     });
     const init = await rpc.call("initialize", { clientName: "sunmoon-agent-local-helper" });
-    if (init.error || init.result?.environmentInfo?.executorVersion !== "0.155.1") { rpc.close(); throw new Error("helper requires exec-server 0.155.1"); }
+    if (init.error || init.result?.environmentInfo?.executorVersion !== "0.170.0") { rpc.close(); throw new Error("helper requires exec-server 0.170.0"); }
     ws.send(JSON.stringify({ method: "initialized", params: {} }));
     return rpc;
   }
