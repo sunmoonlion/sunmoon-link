@@ -1,6 +1,6 @@
 # Windows 安装与日常操作
 
-单目录包包含官方 Node 24.19.0、Codex 0.155.1、JS 和系统 PowerShell/WinForms 界面。
+0.5.9 开发包包含官方 Node 24.19.0、Codex 0.170.0、JS 和系统 PowerShell/WinForms 界面。
 不编译自有 exe，不要求用户安装 Node/Python，不增加 Electron/原生依赖，不关闭应用控制。
 版本入口为 `windows-x64.json`。执行能力仍在 `agent/src/`，托盘只调用同一个 CLI。
 

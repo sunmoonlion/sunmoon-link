@@ -1,6 +1,6 @@
 # 2026-11-19 · Luna 开发基线切换到 Codex 0.170.0
 
-SunMoon Link 开发包为 0.5.9，Windows 和 Linux 两个构建清单、依赖锁及 Windows 启动和执行器版本核对已对齐 Codex 0.170.0。0.5.8 的公开对象、摘要与安装记录对应当时实际发行的 0.155.1。候选验证和发布边界见同工位 `sunmoonun/CHECKPOINT.md`。
+SunMoon Link 开发包为 0.5.9，Windows 和 Linux 两个构建清单、依赖锁及 Windows 启动和执行器版本核对已对齐 Codex 0.170.0。0.5.8 的公开对象、摘要与安装记录对应当时实际发行的 0.155.1。候选验证和发布边界见同工位 `sunmoonun/CHECKPOINT.md`。 两个候选均从 `318f79e54cfe2be27fc9ceb722d172a8e757d975` 组装。Linux 逐文件清单通过；Windows 以随包 Node 在临时目录完成安装候选自检。两端以包内原生程序完成 exec-server 初始化，均报告 0.170.0。
 
 # CHECKPOINT（runtime 仓，分支 fable）
 

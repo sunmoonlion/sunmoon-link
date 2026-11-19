@@ -1,6 +1,6 @@
 # @sunmoon/agent — 本地代理
 
-用户机器上唯一要装的东西：包 `codex exec-server`（钉版 0.155.1，随包带），出站连会合点，守本地上限。不跑模型循环，不接触 key。
+用户机器上唯一要装的东西：包 `codex exec-server`（开发版钉在 0.170.0，随 0.5.9 包带），出站连会合点，守本地上限。不跑模型循环，不接触 key。
 
 Windows 使用 **内层 Codex 沙箱 + 严格协议过滤**；Linux 保持 bwrap 外沙箱。
 Windows 不嵌套外沙箱。`init` 实际启动受限命令，已有可用 elevated 环境时优先使用，
