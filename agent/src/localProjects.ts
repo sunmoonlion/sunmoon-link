@@ -57,7 +57,7 @@ export class LocalProjects {
   private uri(target: string): string { return pathToFileURL(target, { windows: this.platform === "win32" }).href; }
 
   /** A folder project may be a whole workspace root; a clone always gets its own folder. */
-  private target(value: unknown, root = false): string {
+  target(value: unknown, root = false): string {
     if (typeof value !== "string" || !value || value.length > 1024) throw new LocalError(400, "invalid_params");
     const normalized = canonicalPath(value, this.platform), roots = this.opts.roots();
     if (!normalized || !isUnderAny(value, roots, this.platform) || (!root && roots.some(each => canonicalPath(each, this.platform) === normalized))

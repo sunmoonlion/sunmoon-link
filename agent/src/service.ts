@@ -14,11 +14,11 @@ import { canonicalPath, isUnderAny } from "./pathuri.js";
 
 export const SERVICE_CAPABILITY = "service-v1";
 export const SERVICE_RUNS_CAPABILITY = "service-runs-v1";
-export const SERVICE_PROJECTS_CAPABILITY = "service-projects-v1";
+export const SERVICE_PROJECTS_CAPABILITY = "service-projects-v2";
 export const SERVICE_DIGEST_CAPABILITY = "service-digest-v1";
 /** projects/* refusals carry LocalProjects' code (auth_required, target_not_empty, …) as the message. */
 export const SERVICE_PROJECT_REFUSED = -32020;
-const PROJECTS = ["projects/folder", "projects/clone"];
+const PROJECTS = ["projects/folder", "projects/clone", "projects/receipt", "incubations/folder", "incubations/receipt"];
 export const RUNS_DIR = "runs";
 const RUN_NAME = /^[A-Za-z0-9._-]{1,128}$/;
 const READS = ["fs/readDirectory", "fs/getMetadata", "fs/readFile", "fs/digest"];
@@ -34,10 +34,7 @@ const errors: Record<number, string> = {
 class ServiceError extends Error { constructor(readonly code: number) { super(errors[code]); } }
 export class ServiceFrameError extends Error {}
 export interface ServiceFiles { call(method: string, params: object): Promise<any>; close(): Promise<void> }
-export interface ServiceProjects {
-  folder(input: unknown): Promise<object>;
-  clone(body: { url?: unknown; path?: unknown; auth?: unknown }, signal?: AbortSignal): Promise<object>;
-}
+export type ServiceProjects = Pick<import("./projectOperations.js").ProjectOperations, "run">;
 export interface ServiceOptions {
   version: string;
   roots: () => readonly string[];
@@ -117,12 +114,20 @@ export class ServiceHandler {
     }
     if (PROJECTS.includes(method)) {
       if (!this.opts.projects) throw new ServiceError(-32601);
-      if (!object(params) || Object.keys(params).some(k => !(method === "projects/folder" ? ["path"] : ["url", "path", "auth"]).includes(k))) throw new ServiceError(-32602);
-      if (method === "projects/folder") return this.opts.projects.folder(params.path);
+      if (!object(params)) throw new ServiceError(-32602);
       const controller = new AbortController(); this.aborts.add(controller);
-      // A token sent from another computer is used once and never stored (Fable review P1-4): drop "remember".
-      const auth = object(params.auth) ? (({ remember: _, ...rest }) => rest)(params.auth) : params.auth;
-      try { return await this.opts.projects.clone({ ...params, auth }, controller.signal); } finally { this.aborts.delete(controller); }
+      // Remote credentials are valid only for this call.
+      const input = { ...params };
+      if (method === "projects/clone" && object(params.auth)) {
+        const { remember: _, ...once } = params.auth;
+        input.auth = once;
+      }
+      const action = method.startsWith("incubations/") ? method : method.slice("projects/".length);
+      try { return await this.opts.projects.run(action, input, controller.signal); }
+      catch (e) {
+        if (e instanceof LocalError && e.code === "invalid_params") throw new ServiceError(-32602);
+        throw e;
+      } finally { this.aborts.delete(controller); }
     }
     if (WRITES.includes(method)) {
       if (!this.runsWritable) throw new ServiceError(-32601);

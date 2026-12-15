@@ -31,6 +31,7 @@ import { startLocalApi } from "./localApi.js";
 import { LocalSettings } from "./localSettings.js";
 import { LocalFiles } from "./localFiles.js";
 import { killWindowsTree, WindowsFiles } from "./windowsRuntime.js";
+import { ProjectOperations } from "./projectOperations.js";
 import { LocalProjects } from "./localProjects.js";
 
 const VERSION = "0.5.9";
@@ -268,9 +269,9 @@ async function start(cfg: AgentConfig, windowed = false): Promise<number> {
   if (serviceRunsWritable) log("info", "test computer: service may create and remove folders under runs/");
   // 新建项目（0024）：装有本地 link 的电脑走回环口，远程登录 link 的电脑走服务流（账 165），两边共用这一份、同一套规矩：
   // 只在白名单根下，Windows 上经可写的内沙箱 helper（上限是只读时不可写）
-  const projects = new LocalProjects({ roots: () => cfg.roots, denied: () => [CONFIG_DIR, cfg.codexHome], ceiling: () => cfg.ceiling,
+  const projects = new ProjectOperations(new LocalProjects({ roots: () => cfg.roots, denied: () => [CONFIG_DIR, cfg.codexHome], ceiling: () => cfg.ceiling,
     files: windows ? new WindowsFiles({ url: () => es.url, home: windows.home, roots: cfg.roots, mode: windows.mode, writable: cfg.ceiling.sandbox !== "read-only", helper: windows.helper, temporary: windows.temporary.directory }) : undefined,
-    kill: windows ? killWindowsTree : undefined });
+    kill: windows ? killWindowsTree : undefined }), CONFIG_DIR, JSON.stringify([cfg.relayUrl, cfg.userId]), cfg.deviceId!);
   // 被会合点拒绝就退出（退出码 3），不挂着一个连不上的进程：开机自启、托盘、systemd 都能据此看出出错（KIND 12 实测）
   let onRejected: (reason: string) => void = () => {};
   const relay = new RelayClient({

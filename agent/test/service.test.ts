@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { ProjectOperations } from "../src/projectOperations.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -199,6 +201,8 @@ describe("service-runs-v1 on the test computer (ledger 129)", () => {
 });
 
 describe("projects over the service stream (ledger 165)", () => {
+  const receipt = { request_id:randomUUID(), device_id:"device-one", project_id:randomUUID() };
+  const attach = (executor: any) => new ProjectOperations({...executor, close: async()=>{},target: (p:string)=>p},path.join(base,"config"),"owner",receipt.device_id);
   it("offers projects/folder and projects/clone only with a LocalProjects, passing its refusals by code", async () => {
     const calls: unknown[] = [];
     let seenSignal: AbortSignal | undefined;
@@ -210,20 +214,21 @@ describe("projects over the service stream (ledger 165)", () => {
         return { path: String(body.path), branch: "main" };
       },
     };
-    const h = new ServiceHandler({ version: "0.5.2", roots: () => [root], configDir: path.join(base, "config"), codexHome: path.join(base, "home"), platform: "linux", projects });
-    expect((await rpc("service/hello", undefined, h)).result.capabilities).toEqual(["service-v1", "service-digest-v1", "service-projects-v1"]);
+    const h = new ServiceHandler({ version: "0.5.2", roots: () => [root], configDir: path.join(base, "config"), codexHome: path.join(base, "home"), platform: "linux", projects: attach(projects) });
+    expect((await rpc("service/hello", undefined, h)).result.capabilities).toEqual(["service-v1", "service-digest-v1", "service-projects-v2"]);
     expect((await rpc("service/hello")).result.capabilities).toEqual(["service-v1", "service-digest-v1"]);
     expect((await rpc("projects/folder", { path: path.join(root, "p1") })).error.code).toBe(-32601);
-    expect((await rpc("projects/folder", { path: path.join(root, "p1") }, h)).result).toEqual({ path: path.join(root, "p1"), created: true });
+    expect((await rpc("projects/folder", { ...receipt,path: path.join(root, "p1") }, h)).result).toEqual({ ...receipt,operation:"folder",path: path.join(root, "p1"), created: true });
+    expect((await rpc("projects/receipt", { ...receipt,path:path.join(root,"p1"),operation:"folder" },h)).result.created).toBe(true);
     const target = path.join(root, "repo");
-    expect((await rpc("projects/clone", { url: "https://github.com/a/b", path: target }, h)).error).toEqual({ code: -32020, message: "auth_required" });
-    expect((await rpc("projects/clone", { url: "https://github.com/a/b", path: target, auth: { token: "t" } }, h)).result).toEqual({ path: target, branch: "main" });
+    expect((await rpc("projects/clone", { ...receipt, request_id:randomUUID(), url: "https://github.com/a/b", path: target }, h)).error).toEqual({ code: -32020, message: "auth_required" });
+    expect((await rpc("projects/clone", { ...receipt, request_id:randomUUID(), url: "https://github.com/a/b", path: target, auth: { token: "t" } }, h)).result).toMatchObject({ ...receipt,request_id:expect.any(String),operation:"clone",path: target, branch: "main" });
     // A token sent from another computer is never remembered here (Fable review P1-4)
-    await rpc("projects/clone", { url: "https://github.com/a/b", path: target, auth: { token: "t", remember: true } }, h);
+    await rpc("projects/clone", { ...receipt, request_id:randomUUID(), url: "https://github.com/a/b", path: target, auth: { token: "t", remember: true } }, h);
     expect(calls.at(-1)).toEqual(["clone", { url: "https://github.com/a/b", path: target, auth: { token: "t" } }]);
     expect(seenSignal).toBeInstanceOf(AbortSignal);
     for (const params of [{ path: target, extra: 1 }, { url: "x", path: target, sandbox: null }]) {
-      expect((await rpc(params.hasOwnProperty("url") ? "projects/clone" : "projects/folder", params, h)).error.code).toBe(-32602);
+      expect((await rpc(params.hasOwnProperty("url") ? "projects/clone" : "projects/folder", { ...receipt,...params }, h)).error.code).toBe(-32602);
     }
     expect(calls.length).toBe(4);
     await h.close();
@@ -234,11 +239,29 @@ describe("projects over the service stream (ledger 165)", () => {
       folder: async () => ({}),
       clone: (_body: object, signal?: AbortSignal) => new Promise<object>((_, reject) => { signal?.addEventListener("abort", () => { aborted = true; reject(new LocalError(499, "aborted")); }); }),
     };
-    const h = new ServiceHandler({ version: "0.5.2", roots: () => [root], configDir: path.join(base, "config"), codexHome: path.join(base, "home"), platform: "linux", projects });
-    const pending = h.receive(JSON.stringify({ jsonrpc: "2.0", id: 7, method: "projects/clone", params: { url: "https://h/a/b", path: path.join(root, "r") } }));
+    const h = new ServiceHandler({ version: "0.5.2", roots: () => [root], configDir: path.join(base, "config"), codexHome: path.join(base, "home"), platform: "linux", projects: attach(projects) });
+    const pending = h.receive(JSON.stringify({ jsonrpc: "2.0", id: 7, method: "projects/clone", params: { ...receipt,url: "https://h/a/b", path: path.join(root, "r") } }));
     await new Promise(resolve => setTimeout(resolve, 10));
     await h.close();
     expect(await pending).toBeNull();
     expect(aborted).toBe(true);
   });
+});
+
+it("scopes the fixed incubation folder to its round before a project exists", async () => {
+  const target = path.join(root,"孵化");
+  const input = {request_id:randomUUID(),incubation_id:"knowlab-inc-0001",path:target,device_id:"d02"};
+  const folder = vi.fn(async () => ({path:target,created:true}));
+  const projects = new ProjectOperations({
+    target: () => target, folder, clone:vi.fn(), close: async () => {},
+  },path.join(base,"config"), "actor", "d02");
+  const service = new ServiceHandler({ version: "test",roots:()=>[root],configDir:path.join(base,"config"),codexHome:path.join(base,"home"),projects });
+  const query = {...input,operation:"folder"};
+  expect((await rpc("incubations/receipt",query,service)).error.message).toBe("project_receipt_missing");
+  expect((await rpc("incubations/folder",input,service)).result).toEqual({...query,created:true});
+  expect((await rpc("incubations/receipt",query,service)).result).toEqual({...query,created:true});
+  expect((await rpc("incubations/folder",{...input,path:path.join(root,"other")},service)).error.code).toBe(-32602);
+  expect((await rpc("projects/folder",input,service)).error.code).toBe(-32602);
+  expect(folder).toHaveBeenCalledTimes(1);
+  await service.close();
 });

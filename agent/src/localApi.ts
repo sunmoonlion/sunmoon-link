@@ -3,7 +3,7 @@ import type { AgentConfig } from "./config.js";
 import { TicketVerifier, TicketError } from "./ticket.js";
 import { LocalFiles, LocalError, LOCAL_MAX_READ } from "./localFiles.js";
 import type { LocalSettings } from "./localSettings.js";
-import type { LocalProjects } from "./localProjects.js";
+import type { ProjectOperations } from "./projectOperations.js";
 
 export interface LocalApiOptions {
   webOrigin: string;
@@ -20,7 +20,7 @@ export interface LocalApiOptions {
   files?: LocalFiles;
   ticket?: TicketVerifier;
   settings?: LocalSettings;
-  projects?: LocalProjects;
+  projects?: ProjectOperations;
   onEvent?: (event: "listening" | "rate_limited" | "unavailable", details: { count?: number; port?: number; code?: string }) => void;
   onRequest?: (category: "info" | "dir" | "meta" | "file" | "settings" | "project" | "other", code?: string) => void;
   /** Test seam. The shipped CLI tries the five fixed ports in order. */
@@ -32,7 +32,7 @@ function exactWebOrigin(value: string): boolean {
   catch { return false; }
 }
 export const LOCAL_PORTS = [47811, 47812, 47813, 47814, 47815] as const;
-const routes = ["/local/v1/info", "/local/v1/fs/dir", "/local/v1/fs/meta", "/local/v1/fs/file", "/local/v1/settings", "/local/v1/projects/folder", "/local/v1/projects/clone"];
+const routes = ["/local/v1/info", "/local/v1/fs/dir", "/local/v1/fs/meta", "/local/v1/fs/file", "/local/v1/settings", "/local/v1/projects/folder", "/local/v1/projects/clone", "/local/v1/projects/receipt"];
 const headers = (origin: string) => ({ "Access-Control-Allow-Origin": origin, Vary: "Origin", "Cache-Control": "no-store", "Content-Type": "application/json; charset=utf-8" });
 
 function readSettingsBody(req: IncomingMessage): Promise<unknown> {
@@ -113,15 +113,14 @@ function createHandler(options: LocalApiOptions) {
         if (!options.projects) throw new LocalError(503, "projects_unavailable");
         const input = await readSettingsBody(req);
         if (!input || typeof input !== "object" || Array.isArray(input)) throw new LocalError(400, "invalid_params");
-        const body = input as Record<string, unknown>, folder = url.pathname.endsWith("/folder");
-        if (Object.keys(body).some(k => !(folder ? ["path"] : ["url", "path", "auth"]).includes(k))) throw new LocalError(400, "invalid_params");
-        const result = folder ? await options.projects.folder(body.path) : await options.projects.clone(body, controller.signal);
+        const operation = url.pathname.split("/").at(-1)!;
+        const result = await options.projects.run(operation, input as Record<string, unknown>, controller.signal);
         if (!res.destroyed) respond(res, 200, responseHeaders, JSON.stringify(result));
       } else if (req.method !== "GET") throw new LocalError(405, "method_not_allowed");
       else if (category === "info") {
         if (url.search) throw new LocalError(400, "invalid_params");
         const cfg = options.config!();
-        respond(res, 200, responseHeaders, JSON.stringify({ agent: "sunmoon-agent", version: options.version, userId: cfg.userId, roots: cfg.roots, lastSettingsChange: cfg.lastSettingsChange ?? null, capabilities: ["local-fs-v1", ...(options.projects ? ["local-project-v1"] : [])] }));
+        respond(res, 200, responseHeaders, JSON.stringify({ agent: "sunmoon-agent", version: options.version, userId: cfg.userId, roots: cfg.roots, lastSettingsChange: cfg.lastSettingsChange ?? null, capabilities: ["local-fs-v1", ...(options.projects ? ["local-project-v2"] : [])] }));
       } else {
         const keys = [...url.searchParams.keys()];
         if (keys.some(key => !(category === "file" ? ["path", "offset", "length"] : ["path"]).includes(key)) || new Set(keys).size !== keys.length || !url.searchParams.get("path")) throw new LocalError(400, "invalid_params");
