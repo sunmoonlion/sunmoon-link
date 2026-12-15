@@ -5,6 +5,12 @@ let fixture: Awaited<ReturnType<typeof ticketFixture>>, verifier: TicketVerifier
 beforeEach(async () => { fixture = await ticketFixture(); verifier = new TicketVerifier({ webOrigin: "https://knowbench.example", userId: () => "probe-user", fetch: fixture.fetch }); });
 afterEach(async () => { await fixture.close(); });
 describe("local-agent ES256 tickets", () => {
+  it("rejects a valid signature for a different device under the same account", async () => {
+    const auth = "Bearer " + fixture.token({ device_id: "this-device" });
+    await verifier.check(auth, "this-device");
+    await expect(verifier.check(auth, "other-device")).rejects.toMatchObject({ status: 401 });
+    await expect(verifier.check("Bearer " + fixture.token(), "this-device")).rejects.toMatchObject({ status: 401 });
+  });
   it("refreshes an unknown kid only after 60 seconds since any previous key fetch, including rotation", async () => {
     let now = Date.now();
     const scoped = new TicketVerifier({ webOrigin: "https://knowbench.example", userId: () => "probe-user", fetch: fixture.fetch, now: () => now });

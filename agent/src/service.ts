@@ -5,6 +5,7 @@
 // same LocalProjects as the loopback API, with the same rules (only under the workspace roots, never config).
 // fs/digest hashes a whole file here, so learning a large file's sha256 does not mean carrying it through the relay.
 // The local knowledge base directory is gone since 0.5.4 (data topology v4 ①, SDD 0043 §4.1).
+import { FileChanged, fileRevision, readVersioned, validVersion } from "./fileRevision.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -28,7 +29,7 @@ export const SERVICE_MAX_READ = 512 * 1024;
 const MAX_FILE = 64 * 1024 * 1024;
 const MAX_ENTRIES = 2000;
 const errors: Record<number, string> = {
-  [-32010]: "outside_whitelist", [-32011]: "too_large", [-32012]: "not_found", [-32013]: "rate_limited",
+  [-32016]: "machine_not_connected", [-32015]: "file_changed", [-32010]: "outside_whitelist", [-32011]: "too_large", [-32012]: "not_found", [-32013]: "rate_limited",
   [-32700]: "Parse error", [-32600]: "Invalid Request", [-32601]: "Method not found", [-32602]: "Invalid params",
 };
 class ServiceError extends Error { constructor(readonly code: number) { super(errors[code]); } }
@@ -36,6 +37,7 @@ export class ServiceFrameError extends Error {}
 export interface ServiceFiles { call(method: string, params: object): Promise<any>; close(): Promise<void> }
 export type ServiceProjects = Pick<import("./projectOperations.js").ProjectOperations, "run">;
 export interface ServiceOptions {
+  deviceId?: string;
   version: string;
   roots: () => readonly string[];
   configDir: string;
@@ -101,13 +103,18 @@ export class ServiceHandler {
         this.opts.onRequest?.(method, SERVICE_PROJECT_REFUSED);
         return this.closed || notification ? null : JSON.stringify({ jsonrpc: "2.0", id: frame.id, error: { code: SERVICE_PROJECT_REFUSED, message: error.code } });
       }
-      const code = error instanceof ServiceError ? error.code : ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "") ? -32012 : -32010;
+      const code = error instanceof FileChanged ? error.rpcCode : error instanceof ServiceError ? error.code : ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "") ? -32012 : -32010;
       this.opts.onRequest?.(method, code);
       return this.closed || notification ? null : this.error(frame.id, code);
     } finally { this.active--; }
   }
   private error(id: unknown, code: number): string { return JSON.stringify({ jsonrpc: "2.0", id, error: { code, message: errors[code] } }); }
   private async dispatch(method: string, params: unknown): Promise<object> {
+    if ((method === "service/hello" || READS.includes(method)) && object(params) && Object.hasOwn(params, "device_id")) {
+      if (!this.opts.deviceId || params.device_id !== this.opts.deviceId) throw new ServiceError(-32016);
+      const { device_id: _, ...payload } = params;
+      params = payload;
+    }
     if (method === "service/hello") {
       if (params !== undefined && (!object(params) || Object.keys(params).length)) throw new ServiceError(-32602);
       return { agent: "sunmoon-agent", version: this.opts.version, roots: [...this.opts.roots()], capabilities: [SERVICE_CAPABILITY, SERVICE_DIGEST_CAPABILITY, ...(this.runsWritable ? [SERVICE_RUNS_CAPABILITY] : []), ...(this.opts.projects ? [SERVICE_PROJECTS_CAPABILITY] : [])] };
@@ -135,20 +142,23 @@ export class ServiceHandler {
     }
     if (!READS.includes(method)) throw new ServiceError(-32601);
     if (!object(params) || typeof params.path !== "string"
-      || Object.keys(params).some(k => !(method === "fs/readFile" ? ["path", "offset", "length"] : ["path"]).includes(k))) throw new ServiceError(-32602);
+      || Object.keys(params).some(k => !(method === "fs/readFile" ? ["path", "offset", "length", "version"] : ["path"]).includes(k))) throw new ServiceError(-32602);
     const target = params.path;
     const normalized = canonicalPath(target, this.platform);
     if (!normalized || !isUnderAny(target, this.opts.roots(), this.platform)
       || isUnderAny(target, [this.opts.configDir, this.opts.codexHome], this.platform)
       || normalized.split(this.platform === "win32" ? "\\" : "/").some(bit => ["auth.json", ".sandbox-secrets"].includes(bit))) throw new ServiceError(-32010);
+    const version = params.version;
     const offset = params.offset ?? 0, length = params.length ?? SERVICE_MAX_READ;
+    if (method === "fs/readFile" && (offset > 0 || version !== undefined) && !validVersion(version)) throw new ServiceError(-32602);
     if (method === "fs/readFile" && (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 1 || length > SERVICE_MAX_READ)) throw new ServiceError(-32602);
     if (this.platform === "win32") {
       if (!this.opts.files) throw new ServiceError(-32010);
       if (method === "fs/digest") return this.digestThroughHelper(pathToFileURL(target).href);
       // Only these locally selected read operations reach the existing sandboxed helper.
-      const reply = await this.opts.files.call("service/" + method.slice(3), { path: pathToFileURL(target).href, ...(method === "fs/readFile" ? { offset, length } : {}) });
-      if (reply.error) throw new ServiceError(reply.error.code === -32004 ? -32012 : [-32011, -32602].includes(reply.error.code) ? reply.error.code : -32010);
+      const reply = await this.opts.files.call("service/" + method.slice(3), { path: pathToFileURL(target).href, ...(method === "fs/readFile" ? { offset, length, version } : {}) });
+      if (reply.error) throw new ServiceError(reply.error.code === -32004 ? -32012 : [-32011, -32015, -32602].includes(reply.error.code) ? reply.error.code : -32010);
+      if (method === "fs/readFile" && (!validVersion(reply.result?.version) || (version && version !== reply.result.version))) throw new FileChanged();
       return reply.result;
     }
     // Linux path is for tests. Check each ancestor, then the opened file identity.
@@ -183,27 +193,30 @@ export class ServiceHandler {
       if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== named.dev || opened.ino !== named.ino) throw new ServiceError(-32010);
       if (opened.size > MAX_FILE) throw new ServiceError(-32011);
       if (method === "fs/digest") {
+        const initial = fileRevision(fd, normalized);
         const hash = createHash("sha256"), chunk = Buffer.alloc(1024 * 1024);
         let at = 0, n: number;
-        while ((n = fs.readSync(fd, chunk, 0, chunk.length, at)) > 0) { hash.update(chunk.subarray(0, n)); at += n; }
-        if (at !== opened.size) throw new ServiceError(-32010); // changed while hashing
+        while (at < opened.size && (n = fs.readSync(fd, chunk, 0, Math.min(chunk.length, opened.size - at), at)) > 0) { hash.update(chunk.subarray(0, n)); at += n; }
+        if (at !== opened.size || fileRevision(fd, normalized) !== initial) throw new FileChanged();
         return { size: opened.size, mtime: Math.trunc(opened.mtimeMs), sha256: hash.digest("hex") };
       }
-      const bytes = Buffer.alloc(Math.min(length, Math.max(0, opened.size - offset)));
-      const n = fs.readSync(fd, bytes, 0, bytes.length, offset);
-      return { content: bytes.subarray(0, n).toString("base64"), size: opened.size, mtime: Math.trunc(opened.mtimeMs), eof: offset + n >= opened.size };
+      const block = readVersioned(fd, normalized, offset, length, version);
+      return { ...block, content: block.content.toString("base64") };
     } finally { fs.closeSync(fd); }
   }
-  /** Windows: the sandboxed helper reads; hash its blocks here. A file that changes size midway is refused. */
+  /** Windows: the sandboxed helper reads; hash its blocks here. Every block must belong to the same revision. */
   private async digestThroughHelper(uri: string): Promise<object> {
     const hash = createHash("sha256");
+    let version: string | undefined;
     let offset = 0, size = -1, mtime = 0;
     for (;;) {
-      const reply = await this.opts.files!.call("service/readFile", { path: uri, offset, length: SERVICE_MAX_READ });
-      if (reply.error) throw new ServiceError(reply.error.code === -32004 ? -32012 : [-32011, -32602].includes(reply.error.code) ? reply.error.code : -32010);
+      const reply = await this.opts.files!.call("service/readFile", { path: uri, offset, length: SERVICE_MAX_READ, version });
+      if (reply.error) throw new ServiceError(reply.error.code === -32004 ? -32012 : [-32011, -32015, -32602].includes(reply.error.code) ? reply.error.code : -32010);
       const { content, size: now, mtime: stamp, eof } = reply.result ?? {};
       if (typeof content !== "string" || !Number.isSafeInteger(now) || (size >= 0 && now !== size)) throw new ServiceError(-32010);
       if (now > MAX_FILE) throw new ServiceError(-32011);
+      if (!validVersion(reply.result.version) || (version && version !== reply.result.version)) throw new FileChanged();
+      version = reply.result.version;
       size = now; mtime = stamp;
       const bytes = Buffer.from(content, "base64");
       hash.update(bytes); offset += bytes.length;

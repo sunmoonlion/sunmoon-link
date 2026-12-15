@@ -75,8 +75,11 @@ try {
   assert.equal((await (await get('/local/v1/fs/meta?path='+encodeURIComponent(text))).json()).type,'file');
   assert((await (await get('/local/v1/fs/dir?path='+encodeURIComponent(root))).json()).entries.some(e=>e.name==='中文文件.md'));
   const target=path.join(root,'large'), original=Buffer.alloc(5*1024*1024,191), chunks=[]; fs.writeFileSync(target,original);
+  let revision='';
   for(let i=0;i<5;i++){
-    const response=await get(file(target,'&offset='+i*1048576)); assert.equal(response.status,200);
+    const response=await get(file(target,'&offset='+i*1048576+revision)); assert.equal(response.status,200);
+    const token=response.headers.get('X-File-Version'); assert.match(token,/^[0-9a-f]{64}$/);
+    revision ||= '&version='+token; assert.equal(revision,'&version='+token);
     assert.equal(response.headers.get('Content-Type'),'application/octet-stream'); assert.equal(response.headers.get('X-File-Size'),String(original.length));
     assert.equal(response.headers.get('X-File-Eof'),String(i===4)); assert(response.headers.get('X-File-Mtime')); assert(response.headers.get('Access-Control-Expose-Headers').includes('X-File-Eof'));
     chunks.push(Buffer.from(await response.arrayBuffer()));

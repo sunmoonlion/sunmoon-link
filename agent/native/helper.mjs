@@ -1,5 +1,6 @@
 // Windows Node helper, launched inside Codex's sandbox. No compilation or FFI.
 // OS sandbox enforces writes; directory pins and file identity enforce reads.
+import { readVersioned } from '../dist/fileRevision.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -170,10 +171,8 @@ if (process.argv[2] === '--pin-directory') {
         if (!Number.isSafeInteger(p.offset) || p.offset < 0 || !Number.isSafeInteger(p.length) || p.length < 1 || p.length > limit) throw Object.assign(new Error('invalid range'), { rpcCode: -32602, rpcMessage: 'Invalid params' });
         const fd = openRead(target);
         try {
-          const s = fs.fstatSync(fd);
-          if (s.size > 64 * 1024 * 1024) throw Object.assign(new Error('too_large'), { rpcCode: -32011, rpcMessage: 'too_large' });
-          const b = Buffer.alloc(Math.min(p.length, Math.max(0, s.size - p.offset))), n = fs.readSync(fd, b, 0, b.length, p.offset);
-          return { content: b.subarray(0, n).toString('base64'), size: s.size, mtime: Math.trunc(s.mtimeMs), eof: p.offset + n >= s.size };
+          const block = readVersioned(fd, target, p.offset, p.length, p.version);
+          return { ...block, content: block.content.toString('base64') };
         } finally { fs.closeSync(fd); }
       }
       case 'environmentConfig/read': {

@@ -13,7 +13,7 @@ export class TicketVerifier {
   private lastFetch = -Infinity;
   private loading?: Promise<void>;
   constructor(private readonly opts: { webOrigin: string; userId: () => string; fetch?: typeof fetch; now?: () => number }) {}
-  async check(authorization: string | undefined): Promise<void> {
+  async check(authorization: string | undefined, deviceId?: string): Promise<void> {
     if (!authorization || !/^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(authorization) || authorization.length > 8192) throw invalid();
     const [header64, payload64, signature64] = authorization.slice(7).split(".");
     let header: any, claims: any, signature: Buffer;
@@ -24,7 +24,7 @@ export class TicketVerifier {
     } catch { throw invalid(); }
     const now = Math.floor((this.opts.now ?? Date.now)() / 1000);
     if (!header || header.alg !== "ES256" || typeof header.kid !== "string" || !header.kid || header.kid.length > 128 || header.crit
-      || !claims || claims.aud !== "local-agent" || claims.sub !== this.opts.userId() || typeof claims.iss !== "string" || !claims.iss.trim()
+      || !claims || claims.aud !== "local-agent" || claims.sub !== this.opts.userId() || claims.device_id !== deviceId || typeof claims.iss !== "string" || !claims.iss.trim()
       || !Number.isSafeInteger(claims.exp) || claims.exp <= now || !Number.isSafeInteger(claims.iat) || claims.iat > now + 30
       || claims.exp <= claims.iat || claims.exp - claims.iat > 600 || signature.length !== 64) throw invalid();
     if ((this.opts.now ?? Date.now)() >= this.expires) await this.refresh();

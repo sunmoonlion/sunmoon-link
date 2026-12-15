@@ -1,4 +1,5 @@
 // Local HTTP file projection. Keeps the already-reviewed service RPC unchanged.
+import { FileChanged, readVersioned, validVersion } from "./fileRevision.js";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -22,23 +23,26 @@ export class LocalFiles {
   private readonly platform: NodeJS.Platform;
   constructor(private readonly opts: LocalFilesOptions) { this.platform = opts.platform ?? process.platform; }
   async close(): Promise<void> { await this.opts.files?.close(); }
-  async read(kind: "dir" | "meta" | "file", target: string, offset = 0, length = LOCAL_MAX_READ): Promise<any> {
+  async read(kind: "dir" | "meta" | "file", target: string, offset = 0, length = LOCAL_MAX_READ, version?: string): Promise<any> {
     const normalized = canonicalPath(target, this.platform);
     if (!normalized || !isUnderAny(target, this.opts.roots(), this.platform)
       || isUnderAny(target, [this.opts.configDir, this.opts.codexHome], this.platform)
       || normalized.split(this.platform === "win32" ? "\\" : "/").some(bit => bit === "auth.json" || bit === ".sandbox-secrets")) throw new LocalError(403, "outside_whitelist");
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 1 || length > LOCAL_MAX_READ) throw new LocalError(400, "invalid_params");
+    if ((offset > 0 || version !== undefined) && !validVersion(version)) throw new LocalError(400, "invalid_params");
     try {
       if (this.platform === "win32") {
         if (!this.opts.files) throw new LocalError(403, "outside_whitelist");
         const methods = { dir: "service/readDirectory", meta: "service/getMetadata", file: "local/readFile" };
-        const response = await this.opts.files.call(methods[kind], { path: pathToFileURL(target).href, ...(kind === "file" ? { offset, length } : {}) });
+        const response = await this.opts.files.call(methods[kind], { path: pathToFileURL(target).href, ...(kind === "file" ? { offset, length, version } : {}) });
         if (response.error) {
           if (response.error.code === -32004) throw new LocalError(404, "not_found");
+          if (response.error.code === -32015) throw new LocalError(409, "file_changed");
           if (response.error.code === -32011) throw new LocalError(413, "too_large");
           if (response.error.code === -32602) throw new LocalError(400, "invalid_params");
           throw new LocalError(403, "outside_whitelist");
         }
+        if (kind === "file" && (!validVersion(response.result?.version) || (version && version !== response.result.version))) throw new FileChanged();
         if (kind === "file") return { ...response.result, content: Buffer.from(response.result.content, "base64") };
         return kind === "dir" ? { path: target, ...response.result } : response.result;
       }
@@ -63,10 +67,10 @@ export class LocalFiles {
         const opened = fs.fstatSync(fd); this.inspect(normalized); const named = fs.lstatSync(normalized);
         if (!opened.isFile() || opened.nlink !== 1 || opened.dev !== named.dev || opened.ino !== named.ino) throw new LocalError(403, "outside_whitelist");
         if (opened.size > 64 * 1024 * 1024) throw new LocalError(413, "too_large");
-        const bytes = Buffer.alloc(Math.min(length, Math.max(0, opened.size - offset))), n = fs.readSync(fd, bytes, 0, bytes.length, offset);
-        return { content: bytes.subarray(0, n), size: opened.size, mtime: Math.trunc(opened.mtimeMs), eof: offset + n >= opened.size };
+        return readVersioned(fd, normalized, offset, length, version);
       } finally { fs.closeSync(fd); }
     } catch (error) {
+      if (error instanceof FileChanged) throw new LocalError(409, "file_changed");
       if (error instanceof LocalError) throw error;
       throw new LocalError(["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "") ? 404 : 403, ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "") ? "not_found" : "outside_whitelist");
     }

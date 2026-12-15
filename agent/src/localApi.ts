@@ -90,7 +90,7 @@ function createHandler(options: LocalApiOptions) {
     const disconnected = () => { if (!res.writableFinished) abort(); };
     req.once("aborted", abort); res.once("close", disconnected);
     try {
-      await tickets!.check(req.headers.authorization);
+      await tickets!.check(req.headers.authorization, options.identity?.().deviceId ?? options.config?.().deviceId);
       if (res.destroyed) return;
       if (!routes.includes(url.pathname)) throw new LocalError(404, "not_found");
       if (category === "settings") {
@@ -123,12 +123,12 @@ function createHandler(options: LocalApiOptions) {
         respond(res, 200, responseHeaders, JSON.stringify({ agent: "sunmoon-agent", version: options.version, userId: cfg.userId, roots: cfg.roots, lastSettingsChange: cfg.lastSettingsChange ?? null, capabilities: ["local-fs-v1", ...(options.projects ? ["local-project-v2"] : [])] }));
       } else {
         const keys = [...url.searchParams.keys()];
-        if (keys.some(key => !(category === "file" ? ["path", "offset", "length"] : ["path"]).includes(key)) || new Set(keys).size !== keys.length || !url.searchParams.get("path")) throw new LocalError(400, "invalid_params");
+        if (keys.some(key => !(category === "file" ? ["path", "offset", "length", "version"] : ["path"]).includes(key)) || new Set(keys).size !== keys.length || !url.searchParams.get("path")) throw new LocalError(400, "invalid_params");
         const target = url.searchParams.get("path")!;
         const number = (key: string, fallback: number) => { const raw = url.searchParams.get(key); if (raw === null) return fallback; if (!/^[0-9]+$/.test(raw)) throw new LocalError(400, "invalid_params"); return Number(raw); };
         if (!options.files) throw new LocalError(503, "files_unavailable");
-        const result = await options.files.read(category as "dir" | "meta" | "file", target, number("offset", 0), number("length", LOCAL_MAX_READ));
-        if (category === "file") respond(res, 200, { ...responseHeaders, "Content-Type": "application/octet-stream", "Access-Control-Expose-Headers": "X-File-Size, X-File-Mtime, X-File-Eof", "X-File-Size": String(result.size), "X-File-Mtime": String(result.mtime), "X-File-Eof": String(result.eof) }, result.content);
+        const result = await options.files.read(category as "dir" | "meta" | "file", target, number("offset", 0), number("length", LOCAL_MAX_READ), url.searchParams.get("version") ?? undefined);
+        if (category === "file") respond(res, 200, { ...responseHeaders, "Content-Type": "application/octet-stream", "Access-Control-Expose-Headers": "X-File-Size, X-File-Mtime, X-File-Eof, X-File-Version", "X-File-Version": result.version, "X-File-Size": String(result.size), "X-File-Mtime": String(result.mtime), "X-File-Eof": String(result.eof) }, result.content);
         else respond(res, 200, responseHeaders, JSON.stringify(result));
       }
       options.onRequest?.(category);

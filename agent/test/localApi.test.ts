@@ -58,17 +58,38 @@ describe("local file HTTP API", () => {
     expect(res.headers["access-control-allow-headers"]).toBe("Authorization, Content-Type"); expect(res.headers["access-control-allow-private-network"]).toBe("true");
     expect(res.headers["access-control-allow-credentials"]).toBeUndefined(); expect(fixture.requests()).toBe(0);
   });
+  it("pins continuations to the selected file and revision, even on same-size edits", async () => {
+    const target = path.join(root, "notes.md");
+    fs.writeFileSync(target, "abcd");
+    const head = await request(file(target, "&length=2"));
+    expect(head.body.toString()).toBe("ab");
+    const version = head.headers["x-file-version"];
+    expect(version).toMatch(/^[0-9a-f]{64}$/);
+    const suffix = "&offset=2&version=" + version;
+    expect((await request(file(target, suffix))).body.toString()).toBe("cd");
+    expect((await request(file(target, "&offset=2"))).status).toBe(400);
+    const second = path.join(root, "other", "notes.md");
+    fs.mkdirSync(path.dirname(second)); fs.writeFileSync(second, "qrst");
+    expect((await request(file(second, suffix))).status).toBe(409);
+    fs.writeFileSync(target, "efgh");
+    expect((await request(file(target, suffix))).status).toBe(409);
+    const fresh = await request(file(target));
+    expect(fresh.body.toString()).toBe("efgh");
+    expect(fresh.headers["x-file-version"]).not.toBe(version);
+  });
   it("reads original bytes with exposed metadata headers and reconstructs 5 MiB in five reads", async () => {
     const target = path.join(root, "中文.md"), bytes = Buffer.alloc(5 * 1024 * 1024, 197); fs.writeFileSync(target, bytes);
+    let version = "";
     const chunks: Buffer[] = [];
     for (let i = 0; i < 5; i++) {
-      const res = await request(file(target, "&offset=" + i * 1024 * 1024));
+      const res = await request(file(target, "&offset=" + i * 1024 * 1024 + version));
+      version ||= "&version=" + res.headers["x-file-version"];
       expect(res.status).toBe(200); expect(res.headers["content-type"]).toBe("application/octet-stream");
       expect(res.headers["x-file-size"]).toBe(String(bytes.length)); expect(res.headers["x-file-mtime"]).toMatch(/^\d+$/); expect(res.headers["x-file-eof"]).toBe(String(i === 4));
-      expect(res.headers["access-control-expose-headers"]).toBe("X-File-Size, X-File-Mtime, X-File-Eof"); chunks.push(res.body);
+      expect(res.headers["access-control-expose-headers"]).toBe("X-File-Size, X-File-Mtime, X-File-Eof, X-File-Version"); chunks.push(res.body);
     }
     expect(Buffer.concat(chunks).equals(bytes)).toBe(true);
-    expect((await request(file(target, "&offset=" + bytes.length))).body.length).toBe(0);
+    expect((await request(file(target, "&offset=" + bytes.length + version))).body.length).toBe(0);
     for (const suffix of ["&length=1048577", "&offset=-1", "&length=0", "&offset=1.5", "&path=duplicate", "&extra=x"]) expect((await request(file(target, suffix))).status).toBe(400);
   });
   it("rejects outside/parent escape/protected names, symlinks and hardlinks without revealing paths", async () => {

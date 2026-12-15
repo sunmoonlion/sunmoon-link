@@ -254,7 +254,7 @@ export class RelayClient {
     }
     this.stats.service.connections++; this.stats.service.active++;
     const w = this.opts.windows;
-    const handler = new ServiceHandler({ version: this.opts.softwareVersion, roots: this.opts.roots, runsWritable: this.opts.serviceRunsWritable, projects: this.opts.serviceProjects,
+    const handler = new ServiceHandler({ deviceId: this.opts.identity?.().deviceId, version: this.opts.softwareVersion, roots: this.opts.roots, runsWritable: this.opts.serviceRunsWritable, projects: this.opts.serviceProjects,
       configDir: CONFIG_DIR, codexHome: w?.home ?? this.opts.codexHome ?? CONFIG_DIR,
       files: w ? new WindowsFiles({ url: this.opts.localUrl, home: w.home, roots: this.opts.roots(), mode: w.mode,
         writable: false, helper: w.helper, temporary: w.temporary.directory }) : undefined,

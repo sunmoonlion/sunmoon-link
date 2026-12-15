@@ -13,10 +13,17 @@ const rpc = async (method: string, params?: object, h = handler, id = 1) => JSON
 beforeEach(() => {
   base = fs.mkdtempSync(path.join(os.tmpdir(), "sunmoon-service-"));
   root = path.join(base, "root"); fs.mkdirSync(root);
-  handler = new ServiceHandler({ version: "0.4.0", roots: () => [root], configDir: path.join(base, "config"), codexHome: path.join(base, "home"), platform: "linux" });
+  handler = new ServiceHandler({ deviceId: "device-A", version: "0.4.0", roots: () => [root], configDir: path.join(base, "config"), codexHome: path.join(base, "home"), platform: "linux" });
 });
 afterEach(async () => { await handler.close(); fs.rmSync(base, { recursive: true, force: true }); });
 describe("service-v1 read boundary", () => {
+  it("checks the actual target before returning roots or resolving a filename", async () => {
+    expect((await rpc("service/hello", { device_id: "device-A" })).result.roots).toEqual([root]);
+    expect((await rpc("service/hello", { device_id: "device-B" })).error.code).toBe(-32016);
+    for (const method of ["fs/readFile", "fs/readDirectory", "fs/getMetadata"]) {
+      expect((await rpc(method, { device_id: "device-B", path: root })).error.code).toBe(-32016);
+    }
+  });
   it("returns only the contracted hello and metadata fields", async () => {
     expect((await rpc("service/hello")).result).toEqual({ agent: "sunmoon-agent", version: "0.4.0", roots: [root], capabilities: ["service-v1", "service-digest-v1"] });
     fs.writeFileSync(path.join(root, "中文.txt"), "hello");
@@ -43,15 +50,17 @@ describe("service-v1 read boundary", () => {
   });
   it("bounds and reconstructs a 5 MiB file in ten responses under the frame limit", async () => {
     const target = path.join(root, "large"); const original = Buffer.alloc(5 * 1024 * 1024, 173); fs.writeFileSync(target, original);
+    let version: string | undefined;
     const chunks: Buffer[] = [];
     for (let i = 0; i < 10; i++) {
-      const reply = await rpc("fs/readFile", { path: target, offset: i * SERVICE_MAX_READ });
+      const reply = await rpc("fs/readFile", { path: target, offset: i * SERVICE_MAX_READ, version });
+      version ??= reply.result.version; expect(reply.result.version).toBe(version);
       expect(Buffer.byteLength(JSON.stringify(reply))).toBeLessThan(SERVICE_MAX_FRAME);
       expect(reply.result.eof).toBe(i === 9); expect(reply.result.size).toBe(original.length);
       chunks.push(Buffer.from(reply.result.content, "base64"));
     }
     expect(Buffer.concat(chunks).equals(original)).toBe(true);
-    expect((await rpc("fs/readFile", { path: target, offset: original.length })).result).toMatchObject({ content: "", eof: true });
+    expect((await rpc("fs/readFile", { path: target, offset: original.length, version })).result).toMatchObject({ content: "", eof: true });
     for (const invalid of [{ length: SERVICE_MAX_READ + 1 }, { offset: -1 }, { length: 0 }, { length: 1.5 }]) expect((await rpc("fs/readFile", { path: target, ...invalid })).error.code).toBe(-32602);
   });
   it("rejects files above 64 MiB before reading and reports not-found", async () => {
@@ -80,6 +89,17 @@ describe("service-v1 read boundary", () => {
     time = 1000; expect((await rpc("service/hello", undefined, h)).result).toBeTruthy();
     await expect(h.receive("x".repeat(SERVICE_MAX_FRAME + 1))).rejects.toBeInstanceOf(ServiceFrameError);
     await expect(h.receive("{}", true)).rejects.toBeInstanceOf(ServiceFrameError); await h.close();
+  });
+  it("rejects a stale or missing version instead of joining two file revisions", async () => {
+    const target = path.join(root, "v.md");
+    fs.writeFileSync(target, "before");
+    const head = (await rpc("fs/readFile", { path: target, length: 3 })).result;
+    expect(head.version).toMatch(/^[0-9a-f]{64}$/);
+    expect((await rpc("fs/readFile", { path: target, offset: 3 })).error.code).toBe(-32602);
+    const tail = { path: target, offset: 3, version: head.version };
+    expect((await rpc("fs/readFile", tail)).result.version).toBe(head.version);
+    fs.writeFileSync(target, "second");
+    expect((await rpc("fs/readFile", tail)).error.code).toBe(-32015);
   });
   it("uses Windows helper only, checks case/aliases and caps four pending requests", async () => {
     let release!: (value: object) => void;
@@ -126,7 +146,7 @@ describe("fs/digest: the link hashes a picked file (SDD 0042)", () => {
   });
   it("on Windows hashes the helper's blocks and refuses a file that changes midway", async () => {
     const body = Buffer.alloc(SERVICE_MAX_READ * 2 + 3, 1);
-    const block = (offset: number, size = body.length) => ({ result: { content: body.subarray(offset, offset + SERVICE_MAX_READ).toString("base64"), size, mtime: 5, eof: offset + SERVICE_MAX_READ >= body.length } });
+    const block = (offset: number, size = body.length) => ({ result: { content: body.subarray(offset, offset + SERVICE_MAX_READ).toString("base64"), size, version: "c".repeat(64), mtime: 5, eof: offset + SERVICE_MAX_READ >= body.length } });
     const call = vi.fn(async (_m: string, params: any) => block(params.offset)), close = vi.fn(async () => {});
     const h = new ServiceHandler({ version: "test", platform: "win32", roots: () => ["C:\\Allowed"], configDir: "C:\\Agent", codexHome: "C:\\Agent\\home", files: { call, close } });
     const got = (await rpc("fs/digest", { path: "C:\\Allowed\\a.pdf" }, h)).result;
@@ -134,6 +154,8 @@ describe("fs/digest: the link hashes a picked file (SDD 0042)", () => {
     expect(call.mock.calls.map(c => [c[0], (c[1] as any).offset])).toEqual([["service/readFile", 0], ["service/readFile", SERVICE_MAX_READ], ["service/readFile", SERVICE_MAX_READ * 2]]);
     call.mockImplementation(async (_m: string, params: any) => block(params.offset, params.offset ? body.length + 1 : body.length));
     expect((await rpc("fs/digest", { path: "C:\\Allowed\\a.pdf" }, h, 2)).error.code).toBe(-32010);
+    call.mockImplementation(async (_m: string, {offset}: any) => ({result: { ...block(offset).result, version: (offset ? "d" : "c").repeat(64) }}));
+    expect((await rpc("fs/digest", { path: "C:\\Allowed\\a.pdf" }, h, 4)).error.code).toBe(-32015);
     call.mockImplementation(async () => ({ error: { code: -32004 } }) as any);
     expect((await rpc("fs/digest", { path: "C:\\Allowed\\a.pdf" }, h, 3)).error.code).toBe(-32012);
     await h.close();

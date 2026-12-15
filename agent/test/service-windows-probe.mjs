@@ -55,9 +55,10 @@ try {
   const text = await call('fs/readFile',{path:textFile}); assert.equal(Buffer.from(text.result.content,'base64').toString('utf8'),'Windows service 中文 OK');
   assert.equal((await call('fs/getMetadata',{path:textFile})).result.type,'file');
   assert((await call('fs/readDirectory',{path:root})).result.entries.some(e=>e.name==='中文测试.txt'));
-  const chunks=[]; let maxFrame=0;
+  const chunks=[]; let maxFrame=0, version;
   for(let i=0;i<10;i++) {
-    const reply=await call('fs/readFile',{path:largeFile,offset:i*524288,length:524288});
+    const reply=await call('fs/readFile',{path:largeFile,offset:i*524288,length:524288,version});
+    version ??= reply.result.version; assert.match(version,/^[0-9a-f]{64}$/); assert.equal(reply.result.version,version);
     assert(reply.result); assert.equal(reply.result.eof,i===9); chunks.push(Buffer.from(reply.result.content,'base64')); maxFrame=Math.max(maxFrame,Buffer.byteLength(JSON.stringify(reply)));
   }
   assert(Buffer.concat(chunks).equals(original)); assert(maxFrame<1024*1024);
