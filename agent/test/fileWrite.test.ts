@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { createHmac } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -125,5 +126,50 @@ describe("durable write outcomes", () => {
     expect(execute).toHaveBeenCalledTimes(1);
     await send(journal("other")); await send(journal("stream", "other")); await send(journal("stream", "person", "other")); await send(journal(), "1");
     expect(execute).toHaveBeenCalledTimes(5);
+  });
+});
+
+describe("bridge receipt queries", () => {
+  const id = "smw1-" + "a".repeat(64);
+  const key = digest(id);
+  const paired = (connection: string, scope?: string, device = "device", owner = "owner") =>
+    new FileReceipts({ config, owner, device, connection, recoveryScope: () => scope });
+  it("verifies pairing and policy across streams without reopening a file or transferring the signing id", async () => {
+    const before = checkedWrite(target, b("v1"));
+    const execute = vi.fn(async () => ({ result: { snapshot: checkedWrite(target, b("v2"), before) } }));
+    await paired("first", "original").write(id, target, b("v2"), before, execute);
+    fs.writeFileSync(target, "newer");
+    const second = paired("later", "original");
+    const mac = createHmac("sha256", id).update("file-receipt-v1:written").digest("hex");
+    expect(second.lookup(key)).toEqual({ state: "written", mac });
+    expect(second.lookup(id)).toBeNull();
+    expect(second.lookup("../" + key)).toBeNull();
+    expect(paired("later", undefined).lookup(key)).toBeNull();
+    expect(paired("later", "original", "new-device").lookup(key)).toBeNull();
+    expect(paired("later", "original", "device", "other").lookup(key)).toBeNull();
+    expect(paired("later", "revoked").lookup(key)).toBeNull();
+    expect((await paired("later", "revoked").write(id, target, b("v2"), before, execute)).error?.code).toBe(-32016);
+    expect(await second.write(id, target, b("v2"), before, execute)).toEqual({ result: {} });
+    expect((await second.write(id, target, b("other"), before, execute)).error?.code).toBe(-32017);
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(fs.readFileSync(target, "utf8")).toBe("newer");
+    const dir = path.join(config, "file-receipts", fs.readdirSync(path.join(config, "file-receipts"))[0]);
+    for (const name of fs.readdirSync(dir)) {
+      const row = fs.readFileSync(path.join(dir, name), "utf8");
+      expect(row).not.toContain(id);
+      expect(row).not.toContain(target);
+    }
+  });
+  it("never recovers a missing result, temporary permission, or ordinary request", async () => {
+    const a = paired("first", "current");
+    const other = paired("second", "current");
+    await a.write(id, target, b("a"), undefined, async () => { throw Error("worker lost"); });
+    expect(other.lookup(key)).toBeNull();
+    const refusal = async () => ({ error: { code: -32001, message: "refused" } });
+    const temp = "smw1-" + "b".repeat(64);
+    await a.write(temp, target, b("b"), undefined, refusal, false);
+    expect(other.lookup(digest(temp))).toBeNull();
+    await a.write(16, target, b("c"), undefined, refusal);
+    expect(other.lookup(digest("16"))).toBeNull();
   });
 });

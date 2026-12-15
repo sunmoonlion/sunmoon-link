@@ -32,7 +32,7 @@ export class WindowsBridge {
   }
   // Per-stream state survives an idle worker exit. This runs only after the
   // local policy check. No snapshot is accepted from or sent to the caller.
-  private async filesystem(method: string, p: any, id: string | number) {
+  private async filesystem(method: string, p: any, id: string | number, recoverable: boolean) {
     const file = p.path && uriToPath(p.path, "win32");
     const target = file ? canonicalPath(file, "win32") : this.handles.get(p.handleId);
     let reply;
@@ -42,7 +42,7 @@ export class WindowsBridge {
       if (data.toString("base64") !== p.dataBase64) throw new Error("invalid file content");
       const before = this.snapshots.get(target);
       reply = await this.receipts.write(id, target, data, before,
-        () => this.files.call(method, { ...p, before }));
+        () => this.files.call(method, { ...p, before }), recoverable);
     } else reply = await this.files.call(method, p);
     if (!reply.result) return reply;
     if (method === "fs/open" && target) this.handles.set(p.handleId, target);
@@ -72,7 +72,7 @@ export class WindowsBridge {
     const p = frame.params;
     try {
       if (method.startsWith("fs/") || method === "environmentConfig/read") {
-        const result = await this.filesystem(method, p, frame.id);
+        const result = await this.filesystem(method, p, frame.id, !grant);
         return { method, response: JSON.stringify({ ...result, id: frame.id }), ...(result.error?.code === -32001 ? { reason: "filesystem worker refused request" } : {}) };
       }
       for (const [id, deadline] of this.finished) if (deadline < Date.now()) this.finished.delete(id);

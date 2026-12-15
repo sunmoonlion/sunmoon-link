@@ -2,6 +2,8 @@
 // 沙箱→执行端方向的每个 JSON-RPC 请求过一遍协议过滤；越界的回错误、不转发。断线指数退避重连（握手超时、心跳没回也算断线）；exec-server 不动。
 import { randomUUID } from "node:crypto";
 import WebSocket from "ws";
+import { FileReceipts } from "./fileReceipts.js";
+import { digest } from "./fileWrite.js";
 import { LinuxFiles } from "./linuxFiles.js";
 import { WindowsBridge } from "./windowsBridge.js";
 import type { WindowsMode, WindowsHelper, WindowsTemporary } from "./windowsRuntime.js";
@@ -293,12 +295,22 @@ export class RelayClient {
     if (kind === "service") { this.openServiceStream(conn); return; }
     this.stats.connections += 1; this.stats.active += 1;
     const up = new WebSocket(this.dataUrl(conn), { maxPayload: this.opts.windows ? 12 * 1024 * 1024 : 0 });
-    // The relay's short connection id can be reused. RPC ids are meaningful
-    // only inside this stream, never across reconnects or a new owner.
+    // Bind a receipt to the original pairing and local policy. Only its
+    // fingerprint is journalled. Rotation or a loss of write access hides it.
+    const device = this.opts.identity?.().deviceId ?? "";
     const fileScope = {
       config: CONFIG_DIR, owner: JSON.stringify([this.opts.relayUrl, this.opts.userId]),
-      device: this.opts.identity?.().deviceId ?? "", connection: conn + "/" + randomUUID(),
+      device, connection: conn + "/" + randomUUID(),
+      recoveryScope: () => {
+        const ceiling = this.opts.ceiling();
+        const roots = this.opts.roots();
+        if (this.status !== "connected" || !device || this.opts.identity?.().deviceId !== device ||
+            !this.opts.token || !roots.length || ceiling.sandbox === "read-only") return;
+        return digest(JSON.stringify([this.opts.token, this.opts.codexVersion, roots, ceiling,
+          this.opts.windows?.mode, this.opts.linuxSandbox]));
+      },
     };
+    const receipts = new FileReceipts(fileScope);
     const linux = !this.opts.windows && process.platform === "linux" && this.opts.linuxSandbox && this.opts.codexHome
       ? new LinuxFiles(fileScope, { ...this.opts.linuxSandbox, codexHome: this.opts.codexHome, roots: this.opts.roots })
       : undefined;
@@ -350,6 +362,17 @@ export class RelayClient {
     });
     up.on("message", (data, isBinary) => {
       if (finished) return;
+      // Relay-only read. Never send a look-up to the executor, update its
+      // read basis or open a local permission dialog on a recovery stream.
+      if (!isBinary && Buffer.byteLength(data as Buffer) <= 256) {
+        let query: any;
+        try { query = JSON.parse(String(data)); } catch { /* existing frame policy below */ }
+        if (query?.type === "file-receipt-v1") {
+          const proof = Object.keys(query).length === 2 ? receipts.lookup(query.lookup) : null;
+          if (up.readyState === WebSocket.OPEN) up.send(JSON.stringify({ type: "file-receipt-v1", proof }));
+          return;
+        }
+      }
       if (windows) {
         pendingFrames++; pendingBytes += Buffer.byteLength(String(data));
         if (pendingFrames > 128 || pendingBytes > 24 * 1024 * 1024) { finish("Windows request queue limit"); return; }

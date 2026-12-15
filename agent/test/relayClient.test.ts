@@ -222,6 +222,18 @@ describe("RelayClient", () => {
     expect(es.received).toEqual([]);
   });
 
+  it("does not forward receipt queries to the executor or report unproven writes", async () => {
+    makeClient();
+    await connected();
+    const sb = await relay.connectSandbox();
+    for (const lookup of ["a".repeat(64), "../", null]) {
+      const response = nextMessage(sb);
+      sb.send(JSON.stringify({ type: "file-receipt-v1", lookup }));
+      expect(await response).toEqual({ type: "file-receipt-v1", proof: null });
+    }
+    expect(es.received).toEqual([]);
+  });
+
   it("opens a data stream on 'open', forwards allowed requests to exec-server and responses back", async () => {
     makeClient();
     for (let i = 0; i < 50 && client.status !== "connected"; i++) await sleep(20);
