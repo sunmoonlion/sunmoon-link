@@ -23,7 +23,7 @@ describe.skipIf(process.platform !== "linux")("Linux Link file RPC, private temp
   afterEach(() => { fs.rmSync(base, { recursive: true }); });
 
   function write(id: number, text: string, client = files, extra = {}) {
-    return client.write({ id, params: { path: uri(), dataBase64: encode(text), sandbox: null, ...extra } });
+    return client.write({ id, params: { path: uri(), dataBase64: encode(text), sandbox: policy(), ...extra } });
   }
   function read(id: number, client = files) {
     client.track({ id, method: "fs/readFile", params: { path: uri() } });
@@ -57,6 +57,82 @@ describe.skipIf(process.platform !== "linux")("Linux Link file RPC, private temp
     expect(await write(6, "new")).toEqual({ result: {} });
     expect(fs.readFileSync(target, "utf8")).toBe("new");
   });
+  // Captured from a network-none Linux 0.170.0 apply_patch request. Only
+  // the synthetic project path changes before applying individual mutations.
+  function policy() {
+    const fixture = fs.readFileSync(path.join(__dirname, "linux-write-policy-0.170.0.json"), "utf8");
+    return JSON.parse(fixture.replaceAll("file:///tmp/project", pathToFileURL(root).href));
+  }
+  it("refuses unscoped retries including fresh streams and fresh file reads", async () => {
+    fs.writeFileSync(target, "outside edit");
+    for (const sandbox of [null, undefined]) {
+      const reconnected = stream("reconnected");
+      read(10, reconnected);
+      expect(await write(11, "no", reconnected, { sandbox, followSymlinks: false })).toMatchObject({ error: { code: -32001 } });
+      expect(await write(12, "no", reconnected, { sandbox })).toMatchObject({ error: { code: -32001 } });
+    }
+    expect(fs.readFileSync(target, "utf8")).toBe("outside edit");
+  });
+  it("recognizes the repeated .codex restriction on KnowBench turn/start without dropping any other rule", async () => {
+    const sandbox = policy();
+    const rule = { access: "read", missing_path_behavior: "skip",
+      path: { type: "path", path: pathToFileURL(path.join(root, ".codex")).href } };
+    sandbox.permissions.file_system.entries.push(rule);
+    expect(await write(1, "created", files, { sandbox })).toEqual({ result: {} });
+    read(2);
+    rule.path.path = uri();
+    expect(await write(3, "blocked", files, { sandbox })).toMatchObject({ error: { code: -32001 } });
+    expect(fs.readFileSync(target, "utf8")).toBe("created");
+  });
+  it("keeps read and conflict checks on a restricted project write", async () => {
+    const sandbox = policy();
+    fs.writeFileSync(target, "abc");
+    expect(await write(1, "new", files, { sandbox })).toMatchObject({ error: { code: -32015 } });
+    read(2);
+    fs.writeFileSync(target, "xyz");
+    expect(await write(3, "new", files, { sandbox })).toMatchObject({ error: { code: -32015 } });
+    expect(fs.readFileSync(target, "utf8")).toBe("xyz");
+    read(4);
+    expect(await write(14, "new", files, { sandbox: null, followSymlinks: false })).toMatchObject({ error: { code: -32001 } });
+    expect(fs.readFileSync(target, "utf8")).toBe("xyz");
+    expect(await write(5, "new", files, { sandbox })).toEqual({ result: {} });
+    expect(fs.readFileSync(target, "utf8")).toBe("new");
+    expect(await write(6, "blocked", stream("mandatory", true), { sandbox })).toMatchObject({ error: { code: -32001 } });
+  });
+  it("requires the exact managed policy and refuses any protected path, alias or different project", async () => {
+    let count = 0;
+    const refuse = async (sandbox: any, file = target) => {
+      const params = { path: pathToFileURL(file).href, sandbox };
+      expect(await write(++count, "no", files, params)).toMatchObject({ error: { code: -32001 } });
+      expect(fs.existsSync(file)).toBe(false);
+    };
+    for (const part of [".git", ".agents", ".codex", ".aws"]) {
+      const folder = path.join(root, part);
+      fs.mkdirSync(folder);
+      await refuse(policy(), path.join(folder, "x"));
+    }
+    const alias = path.join(root, "alias");
+    fs.symlinkSync(path.join(root, ".git"), alias);
+    await refuse(policy(), path.join(alias, "gitconfig"));
+    for (const mutate of [
+      (p: any) => { p.permissions.type = "unmanaged"; },
+      (p: any) => { p.permissions.network = "enabled"; },
+      (p: any) => { p.permissions.file_system.entries[1].access = "read"; },
+      (p: any) => { p.permissions.file_system.entries.pop(); },
+      (p: any) => { p.permissions.file_system.entries.push({ access: "none", path: p.cwd }); },
+      (p: any) => { p.workspaceRoots.push(p.cwd); },
+      (p: any) => { p.policyContext.cwd += "/nested"; },
+      (p: any) => { p.unknownConstraint = true; },
+    ]) {
+      const p = policy();
+      mutate(p);
+      await refuse(p);
+    }
+    const sibling = path.join(root, "sibling");
+    fs.mkdirSync(sibling);
+    await refuse(JSON.parse(JSON.stringify(policy()).replaceAll(pathToFileURL(root).href, pathToFileURL(sibling).href)));
+  });
+
   it("does not treat a partial or mixed block read as a basis", async () => {
     fs.writeFileSync(target, "test");
     const request = (id: number, method: string, offset: number, result: object) => {

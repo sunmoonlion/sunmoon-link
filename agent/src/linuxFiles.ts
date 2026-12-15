@@ -2,17 +2,54 @@ import { spawn } from "node:child_process";
 import { createHash, type Hash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { FileReceipts, type FileWriteScope } from "./fileReceipts.js";
 import { revisionOf } from "./fileRevision.js";
 import type { FileSnapshot } from "./fileWrite.js";
 import { wrapCommand } from "./outerSandbox.js";
-import { isUnderAny, uriToPath } from "./pathuri.js";
+import { isUnder, isUnderAny, uriToPath } from "./pathuri.js";
 
 type Id = number | string;
 type Read = { target: string; version: string; size: number; next: number; hash: Hash };
 type Options = { enabled: boolean; bwrap: string | null; codexHome: string; roots: () => readonly string[] };
 const refused = { error: { code: -32001, message: "file_write_refused" } };
+
+// Pinned Linux 0.170.0 single-project policy. Recognize the complete
+// restricted shape. The local helper accepts only project files, never the
+// separate temporary-directory grants. New restrictions must fail closed.
+const protectedDirs = [".git", ".agents", ".codex", ".aws"];
+function managedProjectWrite(sandbox: any, target: string, roots: readonly string[]): boolean {
+  const cwd = sandbox?.cwd;
+  const project = uriToPath(cwd, "linux");
+  const home = uriToPath(sandbox?.userHomeDir, "linux");
+  if (!project || project === "/" || !home || pathToFileURL(project).href !== cwd ||
+      pathToFileURL(home).href !== sandbox.userHomeDir ||
+      !isUnderAny(project, roots, "linux") || !isUnder(target, project, "linux") ||
+      project === target || target.split("/").some(part => protectedDirs.includes(part))) return false;
+  const entries = [
+    { access: "read", path: { type: "special", value: { kind: "root" } } },
+    ...["project_roots", "slash_tmp", "tmpdir"].map(kind => ({
+      access: "write", path: { type: "special", value: { kind } },
+    })),
+    ...protectedDirs.map(subpath => ({
+      access: "read", missing_path_behavior: "skip",
+      path: { type: "special", value: { kind: "project_roots", subpath } },
+    })),
+  ];
+  // KnowBench supplies workspaceWrite again on turn/start. The native
+  // executor then repeats the protected project .codex as an absolute path.
+  const actual = sandbox.permissions?.file_system?.entries;
+  const expected = Array.isArray(actual) && actual.length === entries.length + 1
+    ? [...entries, { access: "read", missing_path_behavior: "skip",
+      path: { type: "path", path: pathToFileURL(path.join(project, ".codex")).href } }]
+    : entries;
+  return isDeepStrictEqual(sandbox, {
+    cwd, workspaceRoots: [cwd], policyContext: { cwd, workspaceRoots: [cwd] },
+    userHomeDir: sandbox.userHomeDir, useLegacyLandlock: false, windowsSandboxLevel: "disabled",
+    permissions: { type: "managed", network: "restricted", file_system: { type: "restricted", entries: expected } },
+  });
+}
 
 function revision(target: string) {
   const file = fs.lstatSync(target, { bigint: true });
@@ -86,7 +123,8 @@ export class LinuxFiles {
     const target = this.target(params?.path);
     if (!target || !(Number.isSafeInteger(id) || typeof id === "string") || typeof params.dataBase64 !== "string" ||
         Object.keys(params).some(k => !["path", "dataBase64", "sandbox", "followSymlinks"].includes(k)) ||
-        params.sandbox != null || (params.followSymlinks != null && params.followSymlinks !== false) || (this.opts.enabled && !this.opts.bwrap)) return refused;
+        !managedProjectWrite(params.sandbox, target, this.opts.roots()) ||
+        (params.followSymlinks != null && params.followSymlinks !== false) || (this.opts.enabled && !this.opts.bwrap)) return refused;
     const content = Buffer.from(params.dataBase64, "base64");
     if (content.toString("base64") !== params.dataBase64) return refused;
     try {

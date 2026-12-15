@@ -1,0 +1,104 @@
+{
+  "cwd": "file:///tmp/project",
+  "permissions": {
+    "file_system": {
+      "entries": [
+        {
+          "access": "read",
+          "path": {
+            "type": "special",
+            "value": {
+              "kind": "root"
+            }
+          }
+        },
+        {
+          "access": "write",
+          "path": {
+            "type": "special",
+            "value": {
+              "kind": "project_roots"
+            }
+          }
+        },
+        {
+          "access": "write",
+          "path": {
+            "type": "special",
+            "value": {
+              "kind": "slash_tmp"
+            }
+          }
+        },
+        {
+          "access": "write",
+          "path": {
+            "type": "special",
+            "value": {
+              "kind": "tmpdir"
+            }
+          }
+        },
+        {
+          "access": "read",
+          "missing_path_behavior": "skip",
+          "path": {
+            "type": "special",
+            "value": {
+              "kind": "project_roots",
+              "subpath": ".git"
+            }
+          }
+        },
+        {
+          "access": "read",
+          "missing_path_behavior": "skip",
+          "path": {
+            "type": "special",
+            "value": {
+              "kind": "project_roots",
+              "subpath": ".agents"
+            }
+          }
+        },
+        {
+          "access": "read",
+          "missing_path_behavior": "skip",
+          "path": {
+            "type": "special",
+            "value": {
+              "kind": "project_roots",
+              "subpath": ".codex"
+            }
+          }
+        },
+        {
+          "access": "read",
+          "missing_path_behavior": "skip",
+          "path": {
+            "type": "special",
+            "value": {
+              "kind": "project_roots",
+              "subpath": ".aws"
+            }
+          }
+        }
+      ],
+      "type": "restricted"
+    },
+    "network": "restricted",
+    "type": "managed"
+  },
+  "policyContext": {
+    "cwd": "file:///tmp/project",
+    "workspaceRoots": [
+      "file:///tmp/project"
+    ]
+  },
+  "useLegacyLandlock": false,
+  "userHomeDir": "file:///tmp",
+  "windowsSandboxLevel": "disabled",
+  "workspaceRoots": [
+    "file:///tmp/project"
+  ]
+}
