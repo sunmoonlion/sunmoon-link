@@ -1,6 +1,7 @@
 // Windows Node helper, launched inside Codex's sandbox. No compilation or FFI.
 // OS sandbox enforces writes; directory pins and file identity enforce reads.
 import { readVersioned } from '../dist/fileRevision.js';
+import { checkedWrite, FileReader, WriteConflict } from '../dist/fileWrite.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -82,16 +83,28 @@ if (process.argv[2] === '--pin-directory') {
       } catch (e) { fs.closeSync(fd); throw e; }
     });
   }
-  function read(p) {
+  function reader(p) {
     const fd = openRead(p);
-    try { const size = fs.fstatSync(fd).size; if (size > 8 * 1024 * 1024) throw new Error('use readBlock'); const b = Buffer.alloc(size); return b.subarray(0, fs.readSync(fd, b, 0, size, 0)); }
-    finally { fs.closeSync(fd); }
+    try { return new FileReader(fd, p); }
+    catch (error) { fs.closeSync(fd); throw error; }
   }
-  function write(p, data) {
+  function read(p) {
+    const file = reader(p);
+    try {
+      const size = fs.fstatSync(file.fd).size;
+      if (size > 8 * 1024 * 1024) throw new Error('use readBlock');
+      return file.read(0, size);
+    } finally { fs.closeSync(file.fd); }
+  }
+  function write(p, data, before) {
     policy(p, true);
     return inDirectory(path.dirname(p), () => {
       try { if (!info(p).isFile()) throw new Error('not file'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-      fs.writeFileSync(p, data); // Ordinary write. OS sandbox is the authority.
+      try { return checkedWrite(p, data, before); }
+      catch (error) {
+        if (error instanceof WriteConflict) throw error;
+        throw Object.assign(new Error('write outcome unknown'), { rpcCode: -32016, rpcMessage: 'file_write_pending' });
+      }
     });
   }
   function mkdir(p, recursive) {
@@ -113,7 +126,7 @@ if (process.argv[2] === '--pin-directory') {
         if (!recursive || under(b, a)) throw new Error('unsafe recursive copy');
         return inDirectory(a, () => { mkdir(b, true); for (const name of fs.readdirSync(a)) copy(path.join(a, name), path.join(b, name), true); });
       }
-      write(b, read(a));
+      write(b, read(a).content);
     });
   }
   function metadata(p) {
@@ -180,17 +193,20 @@ if (process.argv[2] === '--pin-directory') {
         if (!selection(p.configPaths) || !selection(p.requirementsPaths)) throw new Error('config projection refused');
         // Only our current generated, credential-free file. No generic loader
         // that could merge .codex, global config or requirements from elsewhere.
-        const text = read(path.join(cfg.home, 'config.toml')).toString('utf8');
+        const text = read(path.join(cfg.home, 'config.toml')).content.toString('utf8');
         const servers = ownedMcp(text), toml = mcpToml(servers);
         const layers = toml ? [{ source: `user (${path.join(cfg.home, 'config.toml')})`, baseDir: pathToFileURL(cfg.home).href, toml }] : [];
         return { userHomeDir: pathToFileURL(os.homedir()).href, codexHomeDir: pathToFileURL(cfg.home).href, hostname: os.hostname(), config: { layers, cloudInsertionIndex: 0 }, requirements: { layers: [], cloudInsertionIndex: 0 } };
       }
-      case 'fs/readFile': return { dataBase64: read(target).toString('base64') };
+      case 'fs/readFile': {
+        const { content, snapshot } = read(target);
+        return { dataBase64: content.toString('base64'), snapshot };
+      }
       case 'fs/writeFile': {
         if (typeof p.dataBase64 !== 'string') throw new Error('invalid base64');
         const data = Buffer.from(p.dataBase64, 'base64');
         if (data.toString('base64') !== p.dataBase64) throw new Error('invalid base64');
-        write(target, data); return {};
+        return { snapshot: write(target, data, p.before) };
       }
       case 'fs/createDirectory': mkdir(target, p.recursive === true); return {};
       case 'fs/remove': remove(target, p.recursive === true, p.force === true); return {};
@@ -201,17 +217,16 @@ if (process.argv[2] === '--pin-directory') {
       case 'fs/walk': return walk(target, p.options);
       case 'fs/open': {
         if (typeof p.handleId !== 'string' || !p.handleId || handles.has(p.handleId) || handles.size >= 64) throw new Error('invalid handle');
-        handles.set(p.handleId, openRead(target)); return { handleId: p.handleId };
+        handles.set(p.handleId, reader(target)); return { handleId: p.handleId };
       }
       case 'fs/readBlock': {
         if (!Number.isSafeInteger(p.len) || p.len < 1 || p.len > 1024 * 1024) throw Object.assign(new Error('invalid block length'), { rpcCode: -32600, rpcMessage: 'file read block length must be between 1 and 1048576' });
-        const fd = handles.get(p.handleId);
-        if (fd === undefined || !Number.isSafeInteger(p.offset) || p.offset < 0) throw new Error('invalid block');
-        const stat = fs.fstatSync(fd); if (stat.nlink !== 1) throw new Error('file links changed');
-        const b = Buffer.alloc(p.len), n = fs.readSync(fd, b, 0, b.length, p.offset);
-        return { chunk: b.subarray(0, n).toString('base64'), eof: n < p.len };
+        const file = handles.get(p.handleId);
+        if (!file || !Number.isSafeInteger(p.offset) || p.offset < 0) throw new Error('invalid block');
+        const { content, snapshot } = file.read(p.offset, p.len);
+        return { chunk: content.toString('base64'), eof: content.length < p.len, snapshot };
       }
-      case 'fs/close': { const fd = handles.get(p.handleId); if (fd === undefined) throw new Error('unknown handle'); fs.closeSync(fd); handles.delete(p.handleId); return {}; }
+      case 'fs/close': { const file = handles.get(p.handleId); if (!file) throw new Error('unknown handle'); fs.closeSync(file.fd); handles.delete(p.handleId); return {}; }
       default: throw new Error('unknown method');
     }
   }
@@ -221,5 +236,5 @@ if (process.argv[2] === '--pin-directory') {
     try { if (line.length > 12 * 1024 * 1024) throw new Error('frame too large'); const f = JSON.parse(line); id = f.id; process.stdout.write(JSON.stringify({ id, result: dispatch(f.method, f.params) }) + '\n'); }
     catch (e) { process.stdout.write(JSON.stringify({ id, error: e.rpcCode ? { code: e.rpcCode, message: e.rpcMessage } : { code: -32001, message: 'sunmoon-agent local ceiling: filesystem operation refused or unavailable', data: { reason: e.code ?? (e.message.includes('refused') ? e.message : 'invalid operation'), syscall: e.syscall } } }) + '\n'); }
   });
-  lines.on('close', () => { for (const fd of handles.values()) fs.closeSync(fd); });
+  lines.on('close', () => { for (const file of handles.values()) fs.closeSync(file.fd); });
 }

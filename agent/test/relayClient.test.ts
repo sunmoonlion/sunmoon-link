@@ -209,6 +209,19 @@ describe("RelayClient", () => {
     }
   });
 
+  it.skipIf(process.platform !== "linux")("does not pass unverified writes to the native executor", async () => {
+    makeClient({ linuxSandbox: { enabled: true, bwrap: null }, codexHome: "/home/u/link-home" });
+    await connected();
+    const sb = await relay.connectSandbox();
+    const req = { id: 8, method: "fs/writeFile", params: { path: `file://${ROOT}/a.txt`, dataBase64: "YWJj", sandbox: null } };
+    for (const binary of [false, true]) {
+      const resp = nextMessage(sb);
+      sb.send(JSON.stringify(req), { binary });
+      expect((await resp).error.code).toBe(-32001);
+    }
+    expect(es.received).toEqual([]);
+  });
+
   it("opens a data stream on 'open', forwards allowed requests to exec-server and responses back", async () => {
     makeClient();
     for (let i = 0; i < 50 && client.status !== "connected"; i++) await sleep(20);

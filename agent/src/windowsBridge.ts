@@ -1,4 +1,6 @@
-import { uriToPath } from "./pathuri.js";
+import { canonicalPath, uriToPath } from "./pathuri.js";
+import { FileReceipts, type FileWriteScope } from "./fileReceipts.js";
+import { isSnapshot, type FileSnapshot } from "./fileWrite.js";
 import fs from "node:fs";
 import { windowsDecision, windowsMethodLabel, isClientWindowsEnvAnnotation, isInapplicableWindowsReadGuard } from "./windowsPolicy.js";
 import { pinWindowsDirectories, WindowsFiles, windowsEnvironment, type WindowsHelper, type WindowsMode, type WindowsTemporary } from "./windowsRuntime.js";
@@ -9,20 +11,51 @@ import { windowsUtf8Argv, windowsUtf8Environment } from "./windowsEncoding.js";
 export interface WindowsBridgeOptions {
   roots: readonly string[]; ceiling: Ceiling; home: string; helper: WindowsHelper; mode: WindowsMode; url: () => string;
   temporary?: WindowsTemporary; executorEnvironment?: () => NodeJS.ProcessEnv;
+  fileScope?: FileWriteScope;
   localPermissions?: LocalPermissions;
   confirmedHttpUrls?: readonly string[];
 }
 export class WindowsBridge {
   private files: WindowsFiles;
+  private receipts?: FileReceipts;
+  private snapshots = new Map<string, FileSnapshot>();
+  private handles = new Map<string, string>();
   private closed = false;
   private guards = new Map<string, () => void>();
   private starts = new Map<string | number, string>();
   private finished = new Map<string, number>();
   private permissions?: SessionPermissions;
   constructor(private opts: WindowsBridgeOptions) {
+    if (opts.fileScope) this.receipts = new FileReceipts(opts.fileScope);
     if (opts.localPermissions) this.permissions = new SessionPermissions(opts.localPermissions);
     this.files = new WindowsFiles({ url: opts.url, home: opts.home, roots: opts.roots, mode: opts.mode, writable: opts.ceiling.sandbox !== "read-only", helper: opts.helper, temporary: opts.temporary?.directory });
   }
+  // Per-stream state survives an idle worker exit. This runs only after the
+  // local policy check. No snapshot is accepted from or sent to the caller.
+  private async filesystem(method: string, p: any, id: string | number) {
+    const file = p.path && uriToPath(p.path, "win32");
+    const target = file ? canonicalPath(file, "win32") : this.handles.get(p.handleId);
+    let reply;
+    if (method === "fs/writeFile") {
+      if (!target || !this.receipts || typeof p.dataBase64 !== "string") throw new Error("invalid file request");
+      const data = Buffer.from(p.dataBase64, "base64");
+      if (data.toString("base64") !== p.dataBase64) throw new Error("invalid file content");
+      const before = this.snapshots.get(target);
+      reply = await this.receipts.write(id, target, data, before,
+        () => this.files.call(method, { ...p, before }));
+    } else reply = await this.files.call(method, p);
+    if (!reply.result) return reply;
+    if (method === "fs/open" && target) this.handles.set(p.handleId, target);
+    if (method === "fs/close") this.handles.delete(p.handleId);
+    if (method === "fs/remove" && target) this.snapshots.delete(target);
+    if (["fs/readFile", "fs/readBlock", "fs/writeFile"].includes(method)) {
+      const { snapshot, ...result } = reply.result;
+      if (target && isSnapshot(snapshot)) this.snapshots.set(target, snapshot);
+      return { result };
+    }
+    return reply;
+  }
+
   async receive(raw: string, binary: boolean): Promise<{ forward?: string; response?: string; reason?: string; method: string }> {
     let frame: any;
     try { if (binary) throw new Error(); frame = JSON.parse(raw); } catch { return { method: "invalid-frame", reason: "binary or malformed JSON refused", response: JSON.stringify({ id: null, error: { code: -32001, message: "sunmoon-agent local ceiling: binary or malformed JSON refused" } }) }; }
@@ -39,7 +72,7 @@ export class WindowsBridge {
     const p = frame.params;
     try {
       if (method.startsWith("fs/") || method === "environmentConfig/read") {
-        const result = await this.files.call(method, p);
+        const result = await this.filesystem(method, p, frame.id);
         return { method, response: JSON.stringify({ ...result, id: frame.id }), ...(result.error?.code === -32001 ? { reason: "filesystem worker refused request" } : {}) };
       }
       for (const [id, deadline] of this.finished) if (deadline < Date.now()) this.finished.delete(id);

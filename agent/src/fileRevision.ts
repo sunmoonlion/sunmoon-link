@@ -9,6 +9,10 @@ export function fileRevision(fd: number, target: string): string {
   if (!file.isFile() || file.nlink !== 1n || !named.isFile() || named.nlink !== 1n ||
       file.dev !== named.dev || file.ino !== named.ino || file.size !== named.size ||
       file.ctimeNs !== named.ctimeNs || file.mtimeNs !== named.mtimeNs) throw new FileChanged();
+  return revisionOf(target, file);
+}
+
+export function revisionOf(target: string, file: fs.BigIntStats): string {
   return createHash("sha256").update(JSON.stringify([
     target, file.dev.toString(), file.ino.toString(), file.size.toString(),
     file.birthtimeNs.toString(), file.ctimeNs.toString(), file.mtimeNs.toString(),

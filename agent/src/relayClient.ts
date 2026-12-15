@@ -1,6 +1,8 @@
 // 出站桥：一条控制 WS 到会合点；每收到 open 就开一条数据流到会合点、一条本地 WS 到 exec-server，两头对接。
 // 沙箱→执行端方向的每个 JSON-RPC 请求过一遍协议过滤；越界的回错误、不转发。断线指数退避重连（握手超时、心跳没回也算断线）；exec-server 不动。
+import { randomUUID } from "node:crypto";
 import WebSocket from "ws";
+import { LinuxFiles } from "./linuxFiles.js";
 import { WindowsBridge } from "./windowsBridge.js";
 import type { WindowsMode, WindowsHelper, WindowsTemporary } from "./windowsRuntime.js";
 import { decide, denialResponse, type Ceiling } from "./filter.js";
@@ -14,6 +16,7 @@ import { WindowsFiles } from "./windowsRuntime.js";
 import { ServiceHandler, SERVICE_CAPABILITY, SERVICE_MAX_FRAME, SERVICE_RUNS_CAPABILITY, type ServiceProjects } from "./service.js";
 
 export interface RelayClientOptions {
+  linuxSandbox?: { enabled: boolean; bwrap: string | null };
   windows?: { home: string; helper: WindowsHelper; mode: WindowsMode; temporary: WindowsTemporary; executorEnvironment: () => NodeJS.ProcessEnv; confirmedHttpUrls?: readonly string[] };
   relayUrl: string;
   userId: string;
@@ -290,7 +293,17 @@ export class RelayClient {
     if (kind === "service") { this.openServiceStream(conn); return; }
     this.stats.connections += 1; this.stats.active += 1;
     const up = new WebSocket(this.dataUrl(conn), { maxPayload: this.opts.windows ? 12 * 1024 * 1024 : 0 });
+    // The relay's short connection id can be reused. RPC ids are meaningful
+    // only inside this stream, never across reconnects or a new owner.
+    const fileScope = {
+      config: CONFIG_DIR, owner: JSON.stringify([this.opts.relayUrl, this.opts.userId]),
+      device: this.opts.identity?.().deviceId ?? "", connection: conn + "/" + randomUUID(),
+    };
+    const linux = !this.opts.windows && process.platform === "linux" && this.opts.linuxSandbox && this.opts.codexHome
+      ? new LinuxFiles(fileScope, { ...this.opts.linuxSandbox, codexHome: this.opts.codexHome, roots: this.opts.roots })
+      : undefined;
     const windows = this.opts.windows ? new WindowsBridge({ ...this.opts.windows, roots: this.opts.roots(), ceiling: this.opts.ceiling(), url: this.opts.localUrl,
+      fileScope,
       localPermissions: this.opts.confirmPermission ? { confirm: this.opts.confirmPermission,
         report: report => this.reportPermission({ ...report, conn }),
         available: () => this.permissionReportsAvailable && this.status === "connected",
@@ -300,7 +313,7 @@ export class RelayClient {
     let chain = Promise.resolve();
     let pendingFrames = 0, pendingBytes = 0;
     const forward = (data: WebSocket.RawData, binary: boolean) => {
-      if (!windows) { this.forwardUp(data, binary, up, local); return; }
+      if (!windows) { this.forwardUp(data, binary, up, local, linux); return; }
       chain = chain.then(async () => {
         if (finished) return;
         const result = await windows.receive(String(data), binary);
@@ -345,7 +358,10 @@ export class RelayClient {
       forward(data, isBinary);
     });
     local.on("message", (data, isBinary) => {
-      if (!isBinary) windows?.observe(String(data));
+      if (!isBinary) {
+        windows?.observe(String(data));
+        linux?.observe(String(data));
+      }
       this.stats.forwardedDown += 1;
       if (up.readyState === WebSocket.OPEN) up.send(data, { binary: isBinary });
     });
@@ -356,13 +372,26 @@ export class RelayClient {
   }
 
   /** 沙箱 → 执行端：过滤后转发 */
-  private forwardUp(data: WebSocket.RawData, isBinary: boolean, up: WebSocket, local: WebSocket): void {
-    if (!isBinary) {
+  private forwardUp(data: WebSocket.RawData, isBinary: boolean, up: WebSocket, local: WebSocket, linux?: LinuxFiles): void {
+    if (!isBinary || process.platform === "linux") {
       const text = String(data);
       let frame: any = null;
       try { frame = JSON.parse(text); } catch { /* 不是 JSON 就原样转 */ }
       if (frame && typeof frame === "object") {
         const d = decide(frame, this.opts.ceiling(), this.opts.roots());
+        if (process.platform === "linux" && frame.method === "fs/writeFile") {
+          if (linux && d.allow && d.kind === "fs-write" && !isBinary) {
+            const respond = (reply: object) => {
+              if (up.readyState === WebSocket.OPEN) up.send(JSON.stringify({ id: frame.id, ...reply }));
+            };
+            void linux.write(frame).then(respond, () => respond({ error: { code: -32016, message: "file_write_pending" } }));
+            return;
+          }
+          if (d.allow) {
+            if (up.readyState === WebSocket.OPEN) up.send(denialResponse(frame, "invalid file write frame"));
+            return;
+          }
+        }
         if (!d.allow) {
           this.stats.denied += 1;
           this.stats.lastDenial = { method: frame.method, reason: d.reason ?? "", at: new Date().toISOString() };
@@ -370,6 +399,7 @@ export class RelayClient {
           if (up.readyState === WebSocket.OPEN) up.send(denialResponse(frame, d.reason ?? "denied"));
           return;
         }
+        linux?.track(frame);
       }
     }
     this.stats.forwardedUp += 1;

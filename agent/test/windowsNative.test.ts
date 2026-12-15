@@ -16,6 +16,7 @@ const uri = (p: string) => pathToFileURL(p).href;
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 describe.skipIf(process.platform !== "win32")("native Windows adversarial admission", () => {
   let base: string, root: string, home: string, outside: string, helper: WindowsHelper, url: string, child: ChildProcess;
+  const fileScope = (connection: string) => ({ config: base, owner: "native", device: "fixture", connection });
   let bridge: WindowsBridge; let seq = 0;
   const ceiling = { sandbox: "workspace-write", network: false } as const;
   async function call(method: string, params: any) {
@@ -31,7 +32,7 @@ describe.skipIf(process.platform !== "win32")("native Windows adversarial admiss
     helper = locateWindowsHelper(); const port = await freeLoopbackPort(); url = `ws://127.0.0.1:${port}`;
     child = spawn(locateCodex().codexBin, ["exec-server", "--listen", url], { cwd: home, env: windowsEnvironment(home), stdio: ["pipe", "ignore", "ignore"], windowsHide: true });
     expect(await waitForPort(port, 10000, () => child.exitCode === null)).toBe(true);
-    bridge = new WindowsBridge({ roots: [root], home, mode: "unelevated", helper, ceiling, url: () => url });
+    bridge = new WindowsBridge({ fileScope: fileScope("main"), roots: [root], home, mode: "unelevated", helper, ceiling, url: () => url });
   }, 45000);
   afterAll(async () => { await bridge?.close(); if (child) await killWindowsTree(child); if (base) fs.rmSync(base, { recursive: true, force: true }); }, 30000);
   it("detects a genuinely usable unelevated inner sandbox in a fresh home", async () => {
@@ -70,7 +71,7 @@ describe.skipIf(process.platform !== "win32")("native Windows adversarial admiss
     try {
       expect(await waitForPort(port, 10000, () => executor.exitCode === null)).toBe(true);
       expect(await runSandboxProbe(elevatedUrl, existing!, root, "elevated")).toBe(true);
-      files = new WindowsBridge({ roots: [root], home: existing!, mode: "elevated", helper, ceiling, url: () => elevatedUrl });
+      files = new WindowsBridge({ fileScope: fileScope("elevated"), roots: [root], home: existing!, mode: "elevated", helper, ceiling, url: () => elevatedUrl });
       const target = path.join(root, "elevated.txt");
       const result = await files.receive(JSON.stringify({ id: 1, method: "fs/writeFile", params: { path: uri(target), dataBase64: "ZWxldmF0ZWQ=" } }), false);
       expect(JSON.parse(result.response!).result, result.response).toEqual({}); expect(fs.readFileSync(target, "utf8")).toBe("elevated");
@@ -99,6 +100,20 @@ describe.skipIf(process.platform !== "win32")("native Windows adversarial admiss
     expect((await call("fs/copy", { sourcePath: uri(p), destinationPath: uri(path.join(d, "copy.txt")), recursive: false })).result).toEqual({});
     expect(fs.readFileSync(path.join(d, "copy.txt"), "utf8")).toBe("positive");
     expect((await call("fs/remove", { path: uri(d), recursive: true, force: false })).result).toEqual({});
+  }, 45000);
+  it("refuses a stale baseline and does not update an existing copy destination", async () => {
+    const target = path.join(root, "revision.txt");
+    fs.writeFileSync(target, "one");
+    const params = { path: uri(target), dataBase64: "bmV3" };
+    expect((await call("fs/writeFile", params)).error.code).toBe(-32015);
+    expect((await call("fs/readFile", { path: uri(target) })).result).toEqual({ dataBase64: "b25l" });
+    fs.writeFileSync(target, "two");
+    expect((await call("fs/writeFile", params)).error.code).toBe(-32015);
+    expect(fs.readFileSync(target, "utf8")).toBe("two");
+    const source = path.join(root, "copy-source.txt");
+    fs.writeFileSync(source, "replace");
+    expect((await call("fs/copy", { sourcePath: uri(source), destinationPath: uri(target) })).error.code).toBe(-32015);
+    expect(fs.readFileSync(target, "utf8")).toBe("two");
   }, 45000);
   it("returns walk entries in the fixed executor's breadth-first order", async () => {
     const dir = path.join(root, "walk-contract"); fs.mkdirSync(dir);
@@ -135,7 +150,7 @@ describe.skipIf(process.platform !== "win32")("native Windows adversarial admiss
     const fixture = process.env.SUNMOON_TEST_SYMLINK_FIXTURE;
     expect(fixture, "Set SUNMOON_TEST_SYMLINK_FIXTURE to the separately created Windows fixture").toBeTruthy();
     const allowed = path.join(fixture!, "allowed");
-    const files = new WindowsBridge({ roots: [allowed], home, mode: "unelevated", helper, ceiling, url: () => url });
+    const files = new WindowsBridge({ fileScope: fileScope("links"), roots: [allowed], home, mode: "unelevated", helper, ceiling, url: () => url });
     try {
       for (const target of [path.join(allowed, "directory-link", "secret.txt"), path.join(allowed, "file-link.txt")]) {
         expect(fs.readFileSync(target, "utf8")).toBe("outside-control"); // unsandboxed control follows the real link
