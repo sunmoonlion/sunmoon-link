@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ServiceHandler, ServiceFrameError, SERVICE_MAX_FRAME, SERVICE_MAX_READ } from "../src/service.js";
-import { LocalError } from "../src/localFiles.js";
+import { LocalError, LocalFiles } from "../src/localFiles.js";
 
 let base: string, root: string, handler: ServiceHandler;
 const rpc = async (method: string, params?: object, h = handler, id = 1) => JSON.parse((await h.receive(JSON.stringify({ jsonrpc: "2.0", id, method, ...(params ? { params } : {}) })))!);
@@ -100,6 +100,45 @@ describe("service-v1 read boundary", () => {
     expect((await rpc("fs/readFile", tail)).result.version).toBe(head.version);
     fs.writeFileSync(target, "second");
     expect((await rpc("fs/readFile", tail)).error.code).toBe(-32015);
+  });
+  it("rejects an equal-time, equal-size edit outside the requested page on both read paths", async () => {
+    const target = path.join(root, "same-tick");
+    const bytes = Buffer.alloc(2 * SERVICE_MAX_READ + 7, 65);
+    fs.writeFileSync(target, bytes);
+    const local = new LocalFiles({ roots: () => [root], configDir: path.join(base, "config"), codexHome: path.join(base, "home"), platform: "linux" });
+    const head = (await rpc("fs/readFile", { path: target, length: 3 })).result;
+    const offset = bytes.length - 4;
+    expect((await local.read("file", target, offset, 4, head.version)).content).toEqual(bytes.subarray(offset));
+
+    const original = fs.statSync(target, { bigint: true });
+    bytes[SERVICE_MAX_READ + 1] = 66;
+    fs.writeFileSync(target, bytes);
+    // Simulate a filesystem whose timestamps have not advanced. Read real bytes.
+    const freeze = (s: fs.Stats | fs.BigIntStats) => {
+      if (s.ino === original.ino && s.dev === original.dev) {
+        Object.assign(s, { mtimeNs: original.mtimeNs, ctimeNs: original.ctimeNs });
+      }
+      return s;
+    };
+    const { lstatSync, fstatSync } = fs;
+    const named = vi.spyOn(fs, "lstatSync").mockImplementation((file, opts) => {
+      const stats = lstatSync(file, opts);
+      return stats && freeze(stats);
+    });
+    const opened = vi.spyOn(fs, "fstatSync").mockImplementation((fd, opts) => freeze(fstatSync(fd, opts)));
+    try {
+      const tail = await rpc("fs/readFile", { path: target, offset, version: head.version });
+      expect(tail.error).toEqual({ code: -32015, message: "file_changed" });
+      await expect(local.read("file", target, offset, 4, head.version)).rejects.toMatchObject({ status: 409, code: "file_changed" });
+      const fresh = await local.read("file", target, 0, 3);
+      expect(fresh.version).not.toBe(head.version);
+      const page = (await rpc("fs/readFile", { path: target, offset: SERVICE_MAX_READ - 1, length: 4, version: fresh.version })).result;
+      expect(Buffer.from(page.content, "base64").toString()).toBe("AABA");
+    } finally {
+      named.mockRestore();
+      opened.mockRestore();
+      await local.close();
+    }
   });
   it("uses Windows helper only, checks case/aliases and caps four pending requests", async () => {
     let release!: (value: object) => void;

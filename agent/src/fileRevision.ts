@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { createHash } from "node:crypto";
 
-// An opaque continuation token, not a content digest or a grant to read.
+// File identity and metadata. Overwrite checks also require a content digest.
 // Recheck the opened descriptor and its name on both sides of each read.
 export function fileRevision(fd: number, target: string): string {
   const file = fs.fstatSync(fd, { bigint: true });
@@ -29,12 +29,26 @@ export function validVersion(value: unknown): value is string {
 }
 
 export function readVersioned(fd: number, target: string, offset: number, length: number, expected?: string) {
-  const version = fileRevision(fd, target);
-  if ((offset > 0 || expected !== undefined) && expected !== version) throw new FileChanged();
+  const initial = fileRevision(fd, target);
   const { size, mtimeMs } = fs.fstatSync(fd);
   if (size > 64 * 1024 * 1024) throw Object.assign(new Error("too_large"), { rpcCode: -32011, rpcMessage: "too_large" });
+
+  // A same-length rewrite can preserve both timestamps. Bind the token to
+  // every byte, including edits outside the page being returned. Copy the
+  // page out of the hashed stream so it cannot be replaced between reads.
+  const hash = createHash("sha256").update(initial);
   const content = Buffer.alloc(Math.min(length, Math.max(0, size - offset)));
-  const count = fs.readSync(fd, content, 0, content.length, offset);
-  if (count !== content.length || fileRevision(fd, target) !== version) throw new FileChanged();
-  return { content, size, version, mtime: Math.trunc(mtimeMs), eof: offset + count >= size };
+  const chunk = Buffer.allocUnsafe(Math.min(size, 256 * 1024));
+  for (let at = 0; at < size;) {
+    const count = fs.readSync(fd, chunk, 0, Math.min(chunk.length, size - at), at);
+    if (!count) throw new FileChanged();
+    hash.update(chunk.subarray(0, count));
+    const from = Math.max(at, offset), to = Math.min(at + count, offset + content.length);
+    if (from < to) chunk.copy(content, from - offset, from - at, to - at);
+    at += count;
+  }
+  const version = hash.digest("hex");
+  if (fileRevision(fd, target) !== initial ||
+      ((offset > 0 || expected !== undefined) && expected !== version)) throw new FileChanged();
+  return { content, size, version, mtime: Math.trunc(mtimeMs), eof: offset + content.length >= size };
 }
