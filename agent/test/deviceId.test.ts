@@ -36,3 +36,17 @@ describe("device id (ledger 143)", () => {
     expect(() => loadConfig(f)).toThrow(/deviceId/);
   });
 });
+
+describe("Linux outer sandbox configuration", () => {
+  it.each([null, 0, "", "false"])("does not treat a malformed flag as a sandbox choice (%j)", value => {
+    const f = file();
+    fs.writeFileSync(f, JSON.stringify({ ...defaultConfig(), outerSandbox: value }));
+    expect(() => loadConfig(f)).toThrow(/outerSandbox/);
+  });
+  it("keeps the default for old configurations without a flag", () => {
+    const f = file();
+    const { outerSandbox: _unused, ...old } = defaultConfig();
+    fs.writeFileSync(f, JSON.stringify(old));
+    expect(loadConfig(f).outerSandbox).toBe(true);
+  });
+});

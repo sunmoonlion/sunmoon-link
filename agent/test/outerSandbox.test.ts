@@ -19,9 +19,16 @@ describe("buildBwrapArgv", () => {
 });
 
 describe("wrapCommand", () => {
-  it("does not wrap when disabled or when there is no bwrap", () => {
+  it("honors an explicitly disabled wrapper for the isolated platform computer", () => {
     expect(wrapCommand(["c"], { enabled: false, bwrap: "/x/bwrap", roots: [], codexHome: "/h" }, "linux")).toEqual({ argv: ["c"], sandboxed: false });
-    expect(wrapCommand(["c"], { enabled: true, bwrap: null, roots: [], codexHome: "/h" }, "linux")).toEqual({ argv: ["c"], sandboxed: false });
+  });
+  it.each([null, ""])("refuses a missing Linux sandbox instead of launching the raw command (%s)", bwrap => {
+    expect(() => wrapCommand(["c"], { enabled: true, bwrap, roots: [], codexHome: "/h" }, "linux")).toThrow(/bwrap/);
+  });
+  it("still wraps the executor with the supplied Linux binary", () => {
+    const result = wrapCommand(["c"], { enabled: true, bwrap: "/x/bwrap", roots: [], codexHome: "/h" }, "linux");
+    expect(result.sandboxed).toBe(true);
+    expect(result.argv[0]).toBe("/x/bwrap");
   });
   it.each([true, false])("Windows always uses the admitted inner sandbox path; outerSandbox=%s is ignored", enabled => {
     expect(wrapCommand(["codex.exe", "exec-server"], { enabled, bwrap: null, roots: ["C:\\work"], codexHome: "C:\\agent-home" }, "win32")).toEqual({ argv: ["codex.exe", "exec-server"], sandboxed: false });

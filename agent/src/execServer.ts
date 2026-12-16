@@ -20,6 +20,7 @@ export interface ExecServerOptions {
   windowsMode?: WindowsMode;
   windowsTemporary?: WindowsTemporary;
   mcpServers?: McpServers;
+  onRestartFailed?: () => void;
 }
 
 export async function freeLoopbackPort(): Promise<number> {
@@ -118,7 +119,11 @@ export class ExecServer {
       if (!this.stopping && ready) this.scheduleRestart();
     });
     const up = await waitForPort(this.port, 15000, () => this.alive);
-    if (!up) { await this.stop(); throw new Error(`exec-server 没有在 ${this.url} 监听`); }
+    if (!up || !this.alive) {
+      await this.stop();
+      if (this.sandboxed) throw new Error("Linux 沙箱内的执行器启动失败。请检查随包 bwrap、原工作目录及系统对用户命名空间的支持。");
+      throw new Error(`exec-server 没有在 ${this.url} 监听`);
+    }
     ready = true;
     this.restarts = 0;
     log("info", "exec-server ready", { url: this.url, generation: gen });
@@ -128,7 +133,13 @@ export class ExecServer {
     const delay = Math.min(30000, 1000 * 2 ** Math.min(this.restarts, 5));
     this.restarts += 1;
     log("warn", "exec-server restart scheduled — 注意：原会话全部丢失，沙箱侧会看到 unknown session id", { delayMs: delay });
-    setTimeout(() => { if (!this.stopping) this.start().catch((e) => log("error", "exec-server restart failed", { error: String(e) })); }, delay);
+    setTimeout(() => {
+      if (this.stopping) return;
+      this.start().catch((e) => {
+        log("error", "exec-server restart failed", { error: String(e) });
+        this.opts.onRestartFailed?.();
+      });
+    }, delay);
   }
 
   async stop(): Promise<void> {

@@ -75,6 +75,12 @@ bearer 环境变量、URL 用户信息/查询串/fragment 的整项跳过，不�
 **Windows 的 danger-full-access/null sandbox 永远拒绝并报告摘要，不弹出批准选项**。
 新目录、未知字段和不带 threadId 的文件 RPC 不能借此扩权。永久改目录/上限仍走本机配置命令。
 
+## 执行器启动和恢复
+
+Linux 默认使用随包 bwrap。缺少组件或执行器无法在沙箱内启动时，Link 会报错退出。请核对安装包、原工作目录和系统是否支持用户命名空间。保留原有隔离设置。
+
+普通网络断线由 Link 自动重连。执行器退出后若重新启动失败，Link 会断开中继，在 `status.json` 的 `execServer.lastError` 记录 `restart_failed`，以状态码 1 退出。修复后重新启动，回到工作台核对原步骤和落盘结果。
+
 ## Windows 日志与拒绝排查
 
 `start` 在 `%LOCALAPPDATA%\sunmoon-link\logs` 写 `agent.log`，每份 2 MiB，

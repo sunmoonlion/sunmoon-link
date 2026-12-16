@@ -261,12 +261,21 @@ describe("RelayClient", () => {
     expect(client.stats.lastDenial?.method).toBe("process/start");
   });
 
+  it("drops online status immediately when the local executor is stopped", async () => {
+    makeClient(); await connected();
+    client.stop();
+    expect(client.status).toBe("disconnected");
+    expect(client.linkState).not.toBe("connected");
+  });
+
   it("stops retrying after a reject", async () => {
     await relay.close(); relay = new FakeRelay("bad token"); await relay.start();
     makeClient();
     for (let i = 0; i < 50 && client.status !== "rejected"; i++) await sleep(20);
     expect(client.status).toBe("rejected"); expect(client.lastError).toBe("401: 令牌已失效，请在托盘点『重新颁发令牌』。");
     expect(client.linkState).toBe("token_invalid");
+    client.stop();
+    expect(client.status).toBe("rejected");
   });
 
   it("calls onRejected once when the relay rejects the hello", async () => {

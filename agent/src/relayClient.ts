@@ -122,6 +122,7 @@ export class RelayClient {
 
   stop(): void {
     this.stopped = true;
+    if (this.status !== "rejected") this.status = "disconnected";
     this.clearReports();
     this.ctrl?.close();
     this.ctrl = null;

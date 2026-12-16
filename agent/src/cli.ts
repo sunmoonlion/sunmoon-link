@@ -259,7 +259,14 @@ async function start(cfg: AgentConfig, windowed = false): Promise<number> {
     catch (error) { await windows.temporary.close(); throw error; }
     log("info", "Windows inner sandbox and strict protocol filter; no OS outer sandbox", { mode: windows.mode });
   }
-  const es = new ExecServer({ codexBin: codex.codexBin, bwrap: codex.bwrap, outerSandbox: cfg.outerSandbox, roots: cfg.roots, codexHome: cfg.codexHome, port: cfg.execPort, windowsMode: cfg.windowsSandbox?.mode, windowsTemporary: windows?.temporary, mcpServers });
+  let restartFailed = false;
+  let stopAfterFailure: (() => void) | undefined;
+  const es = new ExecServer({
+    onRestartFailed: () => { restartFailed = true; stopAfterFailure?.(); },
+    codexBin: codex.codexBin, bwrap: codex.bwrap, outerSandbox: cfg.outerSandbox,
+    roots: cfg.roots, codexHome: cfg.codexHome, port: cfg.execPort,
+    windowsMode: cfg.windowsSandbox?.mode, windowsTemporary: windows?.temporary, mcpServers,
+  });
   try {
     await es.start();
     if (windows && !await runSandboxProbe(es.url, cfg.codexHome, cfg.roots[0] ?? cfg.codexHome, windows.mode, windows.temporary.directory)) throw new Error("Configured Windows sandbox is no longer usable; run init");
@@ -282,8 +289,6 @@ async function start(cfg: AgentConfig, windowed = false): Promise<number> {
     onRejected: (reason) => onRejected(reason),
     confirmPermission: windows ? (windowed ? windowsConfirm : localConfirm) : undefined,
   });
-  relay.start();
-
   let presence: Awaited<ReturnType<typeof startLocalApi>> = null;
   if (resident) {
     try {
@@ -303,7 +308,7 @@ async function start(cfg: AgentConfig, windowed = false): Promise<number> {
   }
 
   const writeStatus = () => {
-    const st = { version: VERSION, pid: process.pid, ...(resident ? { runId: resident.runId, background: windowed } : {}), codex: codex.version, execServer: { url: es.url, alive: es.alive, sandboxed: es.sandboxed, generation: es.generation, ...(windows ? { protection: "inner-sandbox+strict-protocol", windowsSandbox: cfg.windowsSandbox } : {}) }, relay: { url: cfg.relayUrl, status: relay.status, lastError: relay.lastError, lastNotice: relay.lastNotice }, ceiling: cfg.ceiling, roots: cfg.roots, bridge: relay.stats, at: new Date().toISOString() };
+    const st = { version: VERSION, pid: process.pid, ...(resident ? { runId: resident.runId, background: windowed } : {}), codex: codex.version, execServer: { url: es.url, alive: es.alive, sandboxed: es.sandboxed, generation: es.generation, ...(restartFailed ? { lastError: "restart_failed" } : {}), ...(windows ? { protection: "inner-sandbox+strict-protocol", windowsSandbox: cfg.windowsSandbox } : {}) }, relay: { url: cfg.relayUrl, status: relay.status, lastError: relay.lastError, lastNotice: relay.lastNotice }, ceiling: cfg.ceiling, roots: cfg.roots, bridge: relay.stats, at: new Date().toISOString() };
     fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
     const safe = safeData(st);
     fs.writeFileSync(STATUS_PATH, JSON.stringify(safe, null, 2), { mode: 0o600 });
@@ -325,8 +330,9 @@ async function start(cfg: AgentConfig, windowed = false): Promise<number> {
       done = true;
       log(code === 0 ? "info" : "error", "shutting down", { why, exitCode: code });
       clearInterval(timer);
+      relay.stop();
       if (code !== 0) writeStatus(); // 保留最后状态（含被拒原因），便于用户与托盘查看
-      relay.stop(); srv.close(); if (presence) await presence.close(); else await projects.close(); await es.stop(); releaseRoots?.(); await windows?.temporary.close();
+      srv.close(); if (presence) await presence.close(); else await projects.close(); await es.stop(); releaseRoots?.(); await windows?.temporary.close();
       if (code === 0) { try { fs.unlinkSync(STATUS_PATH); } catch {} }
       await resident?.close();
       resolve(code);
@@ -334,7 +340,10 @@ async function start(cfg: AgentConfig, windowed = false): Promise<number> {
     onRejected = (reason) => void shutdown(`relay rejected: ${reason}`, EXIT_REJECTED);
     process.once("SIGINT", () => void shutdown("SIGINT", 0));
     process.once("SIGTERM", () => void shutdown("SIGTERM", 0));
+    stopAfterFailure = () => void shutdown("exec-server restart failed", 1);
     if (requestedStop) void shutdown("stop requested during startup", 0);
+    else if (restartFailed) stopAfterFailure();
+    else relay.start();
   });
 }
 

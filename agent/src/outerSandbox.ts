@@ -24,7 +24,8 @@ export function buildBwrapArgv(spec: OuterSandboxSpec, command: readonly string[
 /** Linux 保持 bwrap；Windows 由 CLI 强制模式探测和 WindowsBridge。 */
 export function wrapCommand(command: readonly string[], opts: { enabled: boolean; bwrap: string | null; roots: readonly string[]; codexHome: string }, platform: NodeJS.Platform = process.platform): { argv: string[]; sandboxed: boolean } {
   if (platform === "win32") return { argv: [...command], sandboxed: false };
-  if (opts.enabled && platform === "linux" && opts.bwrap) {
+  if (platform === "linux" && opts.enabled !== false) {
+    if (!opts.bwrap) throw new Error("Linux 外层沙箱缺少随包 bwrap，请检查 Link 安装包。");
     return { argv: buildBwrapArgv({ bwrap: opts.bwrap, roots: opts.roots, codexHome: opts.codexHome }, command), sandboxed: true };
   }
   return { argv: [...command], sandboxed: false };

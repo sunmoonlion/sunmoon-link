@@ -103,6 +103,7 @@ export function validate(cfg: AgentConfig): void {
     if (new Set(choices).size !== choices.length || cfg.roots.some(r => !choices.includes(canonicalPath(r)))) throw new Error("Selected roots must be unique directory choices");
   }
   if (cfg.windowsSandbox && !["unelevated", "elevated"].includes(cfg.windowsSandbox.mode)) throw new Error("Invalid Windows sandbox mode");
+  if (typeof cfg.outerSandbox !== "boolean") throw new Error("outerSandbox 必须是布尔值，请检查 Link 配置。");
   if (typeof cfg.ceiling.network !== "boolean") throw new Error("ceiling.network must be boolean");
   if (!["read-only", "workspace-write", "danger-full-access"].includes(cfg.ceiling.sandbox)) throw new Error("ceiling.sandbox 非法");
   if (!Number.isInteger(cfg.execPort) || cfg.execPort < 0 || cfg.execPort > 65535) throw new Error("execPort 非法");
