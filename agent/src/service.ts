@@ -122,15 +122,10 @@ export class ServiceHandler {
     if (PROJECTS.includes(method)) {
       if (!this.opts.projects) throw new ServiceError(-32601);
       if (!object(params)) throw new ServiceError(-32602);
+      if (method === "projects/clone" && object(params.auth) && Object.hasOwn(params.auth, "remember")) throw new ServiceError(-32602);
       const controller = new AbortController(); this.aborts.add(controller);
-      // Remote credentials are valid only for this call.
-      const input = { ...params };
-      if (method === "projects/clone" && object(params.auth)) {
-        const { remember: _, ...once } = params.auth;
-        input.auth = once;
-      }
       const action = method.startsWith("incubations/") ? method : method.slice("projects/".length);
-      try { return await this.opts.projects.run(action, input, controller.signal); }
+      try { return await this.opts.projects.run(action, params, controller.signal); }
       catch (e) {
         if (e instanceof LocalError && e.code === "invalid_params") throw new ServiceError(-32602);
         throw e;

@@ -284,14 +284,18 @@ describe("projects over the service stream (ledger 165)", () => {
     const target = path.join(root, "repo");
     expect((await rpc("projects/clone", { ...receipt, request_id:randomUUID(), url: "https://github.com/a/b", path: target }, h)).error).toEqual({ code: -32020, message: "auth_required" });
     expect((await rpc("projects/clone", { ...receipt, request_id:randomUUID(), url: "https://github.com/a/b", path: target, auth: { token: "t" } }, h)).result).toMatchObject({ ...receipt,request_id:expect.any(String),operation:"clone",path: target, branch: "main" });
-    // A token sent from another computer is never remembered here (Fable review P1-4)
-    await rpc("projects/clone", { ...receipt, request_id:randomUUID(), url: "https://github.com/a/b", path: target, auth: { token: "t", remember: true } }, h);
+    const before = calls.length;
+    for (const remember of [true, false]) {
+      const reply = await rpc("projects/clone", { ...receipt, request_id: randomUUID(), url: "https://github.com/a/b", path: target, auth: { token: "t", remember } }, h);
+      expect(reply.error.code).toBe(-32602);
+    }
+    expect(calls).toHaveLength(before);
     expect(calls.at(-1)).toEqual(["clone", { url: "https://github.com/a/b", path: target, auth: { token: "t" } }]);
     expect(seenSignal).toBeInstanceOf(AbortSignal);
     for (const params of [{ path: target, extra: 1 }, { url: "x", path: target, sandbox: null }]) {
       expect((await rpc(params.hasOwnProperty("url") ? "projects/clone" : "projects/folder", { ...receipt,...params }, h)).error.code).toBe(-32602);
     }
-    expect(calls.length).toBe(4);
+    expect(calls).toHaveLength(before);
     await h.close();
   });
   it("aborts a clone in flight when the stream closes", async () => {
