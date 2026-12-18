@@ -108,7 +108,7 @@ describe.skipIf(process.platform !== "win32")("Windows background + tray lifecyc
     expect(await windowsConfirm("never shown",controller.signal)).toBe(false);
   },10000);
   it("all shipped PowerShell scripts parse without altering execution policy",()=>{
-    for(const name of ["desktop.ps1","elevated-setup.ps1"]){
+    for(const name of ["desktop.ps1","ui-control.ps1","elevated-setup.ps1"]){
       const file=path.join(nativeDirectory,name).replace(/'/g,"''");
       const r=spawnSync(powershell(),["-NoLogo","-NoProfile","-NonInteractive","-Command",`$t=$null;$e=$null;[Management.Automation.Language.Parser]::ParseFile('${file}',[ref]$t,[ref]$e)|Out-Null;if($e.Count){exit 1}`],{windowsHide:true,encoding:"utf8",timeout:10000});expect(r.status,r.stderr).toBe(0);
     }

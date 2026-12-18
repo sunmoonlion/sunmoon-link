@@ -17,6 +17,18 @@ beforeEach(() => {
 });
 afterEach(async () => { await handler.close(); fs.rmSync(base, { recursive: true, force: true }); });
 describe("service-v1 read boundary", () => {
+  it("does not open a local UI action from an unpaired, unsupported or notification stream", async () => {
+    const params = JSON.parse(fs.readFileSync(new URL("../contracts/link-ui.sample.json",import.meta.url),"utf8"));
+    for (const method of ["ui/begin","ui/decision","ui/receipt"]) {
+      expect((await rpc(method,params)).error.code).toBe(-32016);
+      expect(await handler.receive(JSON.stringify({jsonrpc:"2.0",method,params}))).toBeNull();
+      const result = await handler.receive(JSON.stringify({jsonrpc:"2.0",id:null,method,params}));
+      expect(JSON.parse(result!).error.code).toBe(-32600);
+    }
+    expect((await rpc("ui/input",params)).error.code).toBe(-32601);
+    expect(fs.existsSync(path.join(base,"config","ui-receipts"))).toBe(false);
+  });
+
   it("requires a paired device, a fresh challenge and a response channel for UI inspection", async () => {
     const method = "ui/inventory";
     const params = { protocol: "link-ui/v1", device_id: randomUUID(), challenge: randomUUID() };

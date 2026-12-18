@@ -52,12 +52,12 @@ function commandHasPath(command, file) {
 /** Identity classifier, separately tested without terminating processes. */
 export function installationProcesses(records, directory, userSid) {
   const root = winPath(directory), cli = path.win32.join(root, 'app','dist','cli.js');
-  const desktop = path.win32.join(root, 'app','native','desktop.ps1');
+  const controls = ['desktop.ps1','ui-control.ps1'].map(name => path.win32.join(root,'app','native',name));
   const owned = [], blocked = [];
   for (const record of records) {
     const executable = winPath(record.executable);
     const inside = executable.startsWith(root + '\\');
-    const desktopCommand = /^(powershell|pwsh)\.exe$/.test(path.win32.basename(executable)) && commandHasPath(record.command, desktop);
+    const desktopCommand = /^(powershell|pwsh)\.exe$/.test(path.win32.basename(executable)) && controls.some(file => commandHasPath(record.command, file));
     if (!inside && !desktopCommand) continue;
     if (!record.sid) throw new Error(`Cannot establish owner for process ${record.pid}; no process terminated`);
     if (record.sid !== userSid) continue;

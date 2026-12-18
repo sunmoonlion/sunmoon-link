@@ -10,12 +10,14 @@ test('only exact installation scripts of this user qualify',()=>{
   const records=[
     record(1,root+'\\node\\node.exe',`"${root}\\node\\node.exe" "${root}\\app\\dist\\cli.js" onboard-window`),
     record(2,'C:\\Windows\\powershell.exe',`powershell -File "${root}\\app\\native\\desktop.ps1" -Action onboard`),
+    record(10,'C:\\Windows\\powershell.exe',`powershell -File "${root}\\app\\native\\ui-control.ps1"`),
+    record(11,'C:\\Windows\\powershell.exe',`powershell -File "${root}\\app\\native\\ui-control.ps1.extra"`),
     record(3,root+'\\node\\node.exe',`node "${root}\\app\\dist\\cli.js.evil"`),
     record(4,root+'-other\\node\\node.exe',`node "${root}-other\\app\\dist\\cli.js"`),
     record(5,root+'\\node\\node.exe',`node "${root}\\app\\dist\\cli.js"`,'other-user'),
   ];
   const selected=installationProcesses(records,root,sid);
-  assert.deepEqual(selected.owned.map(p=>p.pid),[1,2]);
+  assert.deepEqual(selected.owned.map(p=>p.pid),[1,2,10]);
   assert.deepEqual(selected.blocked.map(p=>p.pid),[3]);
 });
 test('spaces, case and slash normalization do not widen script boundary',()=>{

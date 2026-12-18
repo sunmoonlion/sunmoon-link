@@ -1,6 +1,6 @@
 // SDD 0022: a bounded JSON-RPC service. Never forwards to exec-server.
 // Only the test computer (ledger 129) may create or remove runs/ folders.
-// UI inspection names a paired device and reads a pinned tool list, never a window.
+// Inspection is read-only. Local actions have a dedicated, stream-bound confirmation path.
 // New projects from a computer that is not this one (ledger 165): projects/folder and projects/clone go to the
 // same LocalProjects as the loopback API, with the same rules (only under the workspace roots, never config).
 // fs/digest hashes a whole file here, so learning a large file's sha256 does not mean carrying it through the relay.
@@ -8,6 +8,8 @@
 import { LINK_UUID } from "./config.js";
 import { inventory } from "./uiInventory.generated.js";
 import { inspectDriver } from "./uiInventory.js";
+import { UiStream, uiMethods } from "./uiService.js";
+import type { Pair } from "./uiJournal.js";
 import { FileChanged, fileRevision, readVersioned, validVersion } from "./fileRevision.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -41,6 +43,7 @@ export interface ServiceFiles { call(method: string, params: object): Promise<an
 export type ServiceProjects = Pick<import("./projectOperations.js").ProjectOperations, "run">;
 export interface ServiceOptions {
   deviceId?: string;
+  uiPair?: Pair;
   version: string;
   roots: () => readonly string[];
   configDir: string;
@@ -59,6 +62,7 @@ const metadata = (s: fs.Stats) => ({ type: s.isSymbolicLink() ? "link" : s.isDir
 
 export class ServiceHandler {
   private active = 0;
+  private readonly ui?: UiStream;
   private tokens = 50;
   private last: number;
   private closed = false;
@@ -67,13 +71,17 @@ export class ServiceHandler {
   private readonly aborts = new Set<AbortController>();
   constructor(private readonly opts: ServiceOptions) {
     this.platform = opts.platform ?? process.platform;
+    if (process.platform === "win32" && process.arch === "x64" && this.platform === "win32" &&
+        opts.uiPair && opts.deviceId === opts.uiPair.device && opts.configDir === opts.uiPair.config) {
+      this.ui = new UiStream(opts.uiPair,opts.version);
+    }
     this.last = (opts.now ?? Date.now)();
     this.runsWritable = opts.runsWritable === true && this.platform !== "win32";
   }
   async close(): Promise<void> {
     this.closed = true;
     for (const controller of this.aborts) controller.abort(); // a clone in flight stops when the stream goes
-    await this.opts.files?.close();
+    await Promise.all([this.ui?.close(),this.opts.files?.close()]);
   }
   async receive(text: string, binary = false): Promise<string | null> {
     if (this.closed) return null;
@@ -85,10 +93,10 @@ export class ServiceHandler {
     if (!object(frame) || frame.jsonrpc !== "2.0" || typeof frame.method !== "string" || !validId
       || Object.keys(frame).some(k => !["jsonrpc", "id", "method", "params"].includes(k))) return this.error(null, -32600);
     const notification = !Object.hasOwn(frame, "id");
-    if (frame.method === inventory.method && (notification || frame.id === null)) {
+    if ((frame.method === inventory.method || uiMethods.includes(frame.method)) && (notification || frame.id === null)) {
       return notification ? null : this.error(null, -32600);
     }
-    const method = ["service/hello", inventory.method, ...READS, ...WRITES, ...PROJECTS].includes(frame.method) ? frame.method : "unknown";
+    const method = ["service/hello", inventory.method, ...uiMethods, ...READS, ...WRITES, ...PROJECTS].includes(frame.method) ? frame.method : "unknown";
     const now = (this.opts.now ?? Date.now)();
     this.tokens = Math.min(50, this.tokens + Math.max(0, now - this.last) * .05); this.last = now;
     if (this.tokens < 1 || this.active >= 4) {
@@ -124,6 +132,11 @@ export class ServiceHandler {
     if (method === "service/hello") {
       if (params !== undefined && (!object(params) || Object.keys(params).length)) throw new ServiceError(-32602);
       return { agent: "sunmoon-agent", version: this.opts.version, roots: [...this.opts.roots()], capabilities: [SERVICE_CAPABILITY, SERVICE_DIGEST_CAPABILITY, ...(this.runsWritable ? [SERVICE_RUNS_CAPABILITY] : []), ...(this.opts.projects ? [SERVICE_PROJECTS_CAPABILITY] : [])] };
+    }
+    if (uiMethods.includes(method)) {
+      if (!this.ui) throw new ServiceError(-32016);
+      try { return this.ui.request(method,params); }
+      catch { throw new ServiceError(-32602); }
     }
     if (method === inventory.method) {
       const device = this.opts.deviceId;

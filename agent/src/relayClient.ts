@@ -260,7 +260,16 @@ export class RelayClient {
     }
     this.stats.service.connections++; this.stats.service.active++;
     const w = this.opts.windows;
-    const handler = new ServiceHandler({ deviceId: this.opts.identity?.().deviceId, version: this.opts.softwareVersion, roots: this.opts.roots, runsWritable: this.opts.serviceRunsWritable, projects: this.opts.serviceProjects,
+    const device = this.opts.identity?.().deviceId;
+    const user = this.opts.userId;
+    const seal = digest(JSON.stringify(["link-ui",this.opts.relayUrl,user,device,this.opts.token]));
+    const uiPair = w && device && this.opts.token && !this.opts.serviceRunsWritable ? {
+      config: CONFIG_DIR, device, user, seal,
+      current: () => !finished && this.status === "connected" && up.readyState === WebSocket.OPEN &&
+        this.opts.identity?.().deviceId === device && this.opts.userId === user &&
+        seal === digest(JSON.stringify(["link-ui",this.opts.relayUrl,user,device,this.opts.token])),
+    } : undefined;
+    const handler = new ServiceHandler({ deviceId: device, uiPair, version: this.opts.softwareVersion, roots: this.opts.roots, runsWritable: this.opts.serviceRunsWritable, projects: this.opts.serviceProjects,
       configDir: CONFIG_DIR, codexHome: w?.home ?? this.opts.codexHome ?? CONFIG_DIR,
       files: w ? new WindowsFiles({ url: this.opts.localUrl, home: w.home, roots: this.opts.roots(), mode: w.mode,
         writable: false, helper: w.helper, temporary: w.temporary.directory }) : undefined,
