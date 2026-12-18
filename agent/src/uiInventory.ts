@@ -46,6 +46,15 @@ export function reviewedTools(initialized: string, listed: string): string[] {
     const required = Object.hasOwn(tool.inputSchema, "required") ? tool.inputSchema.required : [];
     if (!isObject(fields) || !Array.isArray(required) || new Set(required).size !== required.length ||
         !required.every(k => typeof k === "string" && Object.hasOwn(spec, k))) continue;
+    if (Object.hasOwn(inventory.views, tool.name)) {
+      const view = inventory.views[tool.name as keyof typeof inventory.views];
+      if (!Object.entries(view).every(([key, value]) => {
+        const field = fields[key];
+        if (!isObject(field) || ("const" in field && field.const !== value)) return false;
+        if (typeof value === "string" && !Array.isArray(field.enum)) return false;
+        return !("enum" in field) || (Array.isArray(field.enum) && field.enum.includes(value));
+      })) continue;
+    }
     if (Object.entries(spec).every(([key, type]) => {
       const field = fields[key];
       return isObject(field) && field.type === type;

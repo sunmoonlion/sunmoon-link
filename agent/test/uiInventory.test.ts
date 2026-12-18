@@ -18,7 +18,7 @@ function manifest() {
     description: "Private local text",
     inputSchema: {
       type: "object",
-      properties: Object.fromEntries(Object.entries(spec).map(([key, type]) => [key, { type }])),
+      properties: Object.fromEntries(Object.entries(spec).map(([key, type]) => [key, key === "tree_format" ? {type, enum:["markdown","elements","both"]} : key === "snapshot_format" ? {type,enum:["dom_refs_v1","semantic_v2"]} : {type}])),
     },
   }));
 }
@@ -30,6 +30,21 @@ describe("paired UI inventory", () => {
     expect(hash).toBe(lock["inventory.json"]);
     const unknown = Array.from({ length: 57 }, (_, i) => ({ name: i ? "extra" + i : "run_script" }));
     expect(query([...unknown, ...manifest().reverse()])).toEqual(Object.keys(inventory.tools));
+  });
+
+  it("requires structured views without any screenshot", () => {
+    const tools = manifest();
+    for (const name of Object.keys(inventory.views)) {
+      const tool=tools.find(t=>t.name===name)!;
+      const schema=tool.inputSchema;
+      const format=name==="get_window_state"?"tree_format":"snapshot_format";
+      for (const patch of [
+        {[format]: { type:"string" }},
+        {[format]: { type:"string",enum:["markdown"] }},
+        {include_screenshot:{ type:"boolean",const:true }},
+        {include_screenshot:{ type:"boolean",enum:[true] }},
+      ]) expect(query([{...tool,inputSchema:{...schema,properties:{...schema.properties,...patch}}}])).toEqual([]);
+    }
   });
 
   it("rejects partial, duplicate and malformed replies", () => {
