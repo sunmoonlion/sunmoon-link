@@ -33,7 +33,7 @@ export interface AgentConfig {
   deviceId?: string;
 }
 
-const DEVICE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const LINK_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 /** 没有设备编号就生成一个；生成了回 true（调用方负责存）。不放进 defaultConfig：那样每次读旧配置都会换一个新编号。 */
 export function ensureDeviceId(cfg: AgentConfig): boolean {
@@ -65,7 +65,7 @@ export function defaultConfig(): AgentConfig {
 export function priorDeviceId(file = CONFIG_PATH): string | undefined {
   try {
     const id = JSON.parse(fs.readFileSync(file, "utf8"))?.deviceId;
-    return typeof id === "string" && DEVICE_ID.test(id) ? id : undefined;
+    return typeof id === "string" && LINK_UUID.test(id) ? id : undefined;
   } catch { return undefined; }
 }
 
@@ -91,7 +91,7 @@ export function validate(cfg: AgentConfig): void {
   try { const u = new URL(cfg.relayUrl); if (!["ws:", "wss:"].includes(u.protocol) || u.username || u.password || u.search || u.hash) throw new Error(); }
   catch { throw new Error("relayUrl 必须是 ws:// 或 wss://，且不能包含口令、查询参数或片段"); }
   if (!cfg.userId) throw new Error("userId 不能为空");
-  if (cfg.deviceId !== undefined && (typeof cfg.deviceId !== "string" || !DEVICE_ID.test(cfg.deviceId))) throw new Error("deviceId 非法");
+  if (cfg.deviceId !== undefined && (typeof cfg.deviceId !== "string" || !LINK_UUID.test(cfg.deviceId))) throw new Error("deviceId 非法");
   if (cfg.lastSettingsChange != null && (typeof cfg.lastSettingsChange !== "string" || !Number.isFinite(Date.parse(cfg.lastSettingsChange)))) throw new Error("Invalid settings timestamp");
   if (typeof cfg.machineName !== "string" || !cfg.machineName.trim() || cfg.machineName.length > 128 || /[\x00-\x1f\x7f]/.test(cfg.machineName)) throw new Error("machineName 要有，且不超过 128 个字符、不含控制字符");
   for (const r of cfg.roots) {

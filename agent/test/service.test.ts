@@ -17,6 +17,24 @@ beforeEach(() => {
 });
 afterEach(async () => { await handler.close(); fs.rmSync(base, { recursive: true, force: true }); });
 describe("service-v1 read boundary", () => {
+  it("requires a paired device, a fresh challenge and a response channel for UI inspection", async () => {
+    const method = "ui/inventory";
+    const params = { protocol: "link-ui/v1", device_id: randomUUID(), challenge: randomUUID() };
+    await handler.close();
+    handler = new ServiceHandler({ deviceId: params.device_id, version: "0.5.9", roots: () => [root], configDir: path.join(base, "config"), codexHome: base });
+    expect((await rpc(method, { ...params, device_id: "device-B" })).error.code).toBe(-32016);
+    expect((await rpc(method, { challenge: params.challenge })).error.code).toBe(-32016);
+    for (const change of [{ challenge: "old" }, { tool: "run_script" }, { port: 9222 }, { pid: 1 }, { profile: "default" }]) {
+      expect((await rpc(method, { ...params, ...change })).error.code).toBe(-32602);
+    }
+    expect(await handler.receive(JSON.stringify({ jsonrpc: "2.0", method, params }))).toBeNull();
+    const invalid = await handler.receive(JSON.stringify({ jsonrpc: "2.0", id: null, method, params }));
+    expect(JSON.parse(invalid!).error.code).toBe(-32600);
+    if (process.platform === "win32") return;
+    const reply = await rpc(method, params);
+    expect(reply.result).toEqual({ ...params, status: "unsupported" });
+    expect(JSON.stringify(reply)).not.toContain(root);
+  });
   it("checks the actual target before returning roots or resolving a filename", async () => {
     expect((await rpc("service/hello", { device_id: "device-A" })).result.roots).toEqual([root]);
     expect((await rpc("service/hello", { device_id: "device-B" })).error.code).toBe(-32016);

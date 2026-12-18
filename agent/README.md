@@ -1,6 +1,6 @@
 # @sunmoon/agent — 本地代理
 
-用户机器上唯一要装的东西：包 `codex exec-server`（开发版钉在 0.170.0，随 0.5.9 包带），出站连会合点，守本地上限。不跑模型循环，不接触 key。
+Link 自带 `codex exec-server`（开发版钉在 0.170.0，随 0.5.9 包带），出站连会合点，守本地上限。不跑模型循环，不接触 key。
 
 Windows 使用 **内层 Codex 沙箱 + 严格协议过滤**；Linux 保持 bwrap 外沙箱。
 Windows 不嵌套外沙箱。`init` 实际启动受限命令，已有可用 elevated 环境时优先使用，
@@ -35,6 +35,15 @@ sunmoon-link status
 sunmoon-link mcp import                          # Windows：本机逐项确认 HTTP MCP
 sunmoon-link mcp list                            # 查看已确认配置；不读取用户凭据
 ```
+
+## 从方法技能管理中心检查本机能力
+
+在 KnowBench 或 KnowLab 打开同一个方法技能管理中心，进入 MCP，展开配对电脑，选择一台在线设备发起检查。设备离线、未确认身份或主机变更时请先核对配对。页面关闭或设备切换后重新检查。刷新页面不会重新发起检查。
+
+- 仅支持 Windows x64。已安装的 Cua Driver 必须为审核过的 0.76.8，当前用户 `~/.cua-driver/packages/current` 指向 `releases/0.76.8-x86_64-pc-windows-msvc`。Link 不会自动安装、更新或回退。检查失败时保留原有命令沙箱。
+- 请求经配对的服务流进入 `ui/inventory`。KnowBench 复核本人和设备，Link 核对设备、协议和本次请求标识。只复制并校验清单内的五个文件到本次临时目录，使用独立配置启动 MCP。只握手和读取工具清单，最多 12 秒。每台 Link 同时检查一次，结束时清理临时目录。
+- 浏览器和桌面分开显示是否具备所需工具。检查不会创建操作会话、读取页面或窗口、回传截图或授予控制权。普通命令仍受私有桌面和本机权限限制。实际使用需要另行核对目标、授权和接管条件。
+- KnowBench 后端 `app/scripts/export_link_inventory.py` 维护 `link-ui/v1` 契约。在后端 app 目录用 `python -m scripts.export_link_inventory --consumer <Link 的 agent 目录> --check` 核对锁文件和生成清单。升级须核验安装包、解包文件、两端契约和实机行为。适用约束 C-C3、C-C4、C-I5、C-A7、C-A11。
 
 ## Windows MCP 与临时权限（第 2 段候选）
 

@@ -1,10 +1,13 @@
-// SDD 0022: a separate, read-only JSON-RPC service. Never forwards to exec-server.
-// The one exception is the test computer (ledger 129): with runsWritable it may create and remove
-// directories directly under <root>/runs/, so each knowlab test gets a clean folder. Users' links stay read-only.
+// SDD 0022: a bounded JSON-RPC service. Never forwards to exec-server.
+// Only the test computer (ledger 129) may create or remove runs/ folders.
+// UI inspection names a paired device and reads a pinned tool list, never a window.
 // New projects from a computer that is not this one (ledger 165): projects/folder and projects/clone go to the
 // same LocalProjects as the loopback API, with the same rules (only under the workspace roots, never config).
 // fs/digest hashes a whole file here, so learning a large file's sha256 does not mean carrying it through the relay.
 // The local knowledge base directory is gone since 0.5.4 (data topology v4 ①, SDD 0043 §4.1).
+import { LINK_UUID } from "./config.js";
+import { inventory } from "./uiInventory.generated.js";
+import { inspectDriver } from "./uiInventory.js";
 import { FileChanged, fileRevision, readVersioned, validVersion } from "./fileRevision.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -82,7 +85,10 @@ export class ServiceHandler {
     if (!object(frame) || frame.jsonrpc !== "2.0" || typeof frame.method !== "string" || !validId
       || Object.keys(frame).some(k => !["jsonrpc", "id", "method", "params"].includes(k))) return this.error(null, -32600);
     const notification = !Object.hasOwn(frame, "id");
-    const method = ["service/hello", ...READS, ...WRITES, ...PROJECTS].includes(frame.method) ? frame.method : "unknown";
+    if (frame.method === inventory.method && (notification || frame.id === null)) {
+      return notification ? null : this.error(null, -32600);
+    }
+    const method = ["service/hello", inventory.method, ...READS, ...WRITES, ...PROJECTS].includes(frame.method) ? frame.method : "unknown";
     const now = (this.opts.now ?? Date.now)();
     this.tokens = Math.min(50, this.tokens + Math.max(0, now - this.last) * .05); this.last = now;
     if (this.tokens < 1 || this.active >= 4) {
@@ -118,6 +124,22 @@ export class ServiceHandler {
     if (method === "service/hello") {
       if (params !== undefined && (!object(params) || Object.keys(params).length)) throw new ServiceError(-32602);
       return { agent: "sunmoon-agent", version: this.opts.version, roots: [...this.opts.roots()], capabilities: [SERVICE_CAPABILITY, SERVICE_DIGEST_CAPABILITY, ...(this.runsWritable ? [SERVICE_RUNS_CAPABILITY] : []), ...(this.opts.projects ? [SERVICE_PROJECTS_CAPABILITY] : [])] };
+    }
+    if (method === inventory.method) {
+      const device = this.opts.deviceId;
+      if (!device || !LINK_UUID.test(device) || !object(params) || params.device_id !== device) {
+        throw new ServiceError(-32016);
+      }
+      if (Object.keys(params).length !== 3 || params.protocol !== inventory.protocol ||
+          typeof params.challenge !== "string" || !LINK_UUID.test(params.challenge)) {
+        throw new ServiceError(-32602);
+      }
+      const controller = new AbortController();
+      this.aborts.add(controller);
+      try {
+        const receipt = await inspectDriver(this.opts.configDir, this.opts.version, controller.signal);
+        return { protocol: inventory.protocol, challenge: params.challenge, device_id: device, ...receipt };
+      } finally { this.aborts.delete(controller); }
     }
     if (PROJECTS.includes(method)) {
       if (!this.opts.projects) throw new ServiceError(-32601);
