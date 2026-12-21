@@ -68,6 +68,26 @@ describe("pair page lifecycle",()=>{
     await request(page.url+"/done",{method:"POST"});await task;
     await expect(request(page.url)).rejects.toThrow();
   });
+  it("does not refresh after an uncertain cancellation even through the command endpoint",async()=>{
+    let page!:PairPage,runs=0;
+    const task=runPairPage({ready:async current=>{page=current;},open:async()=>false,complete:async()=>{},
+      run:async(cancel,progress)=>{
+        runs++;
+        progress({event:"code",user_code:"ABCD-2345"});
+        while(!cancel())await pause(5);
+        progress({event:"result",status:"unconfirmed",message:"请核对"});
+        return 1;
+      }});
+    await until(()=>page?.state().event==="code");
+    try {
+      await request(page.url+"/refresh",{method:"POST"});
+      await until(()=>page.state().status==="unconfirmed");
+      await request(page.url+"/refresh",{method:"POST"});
+      expect(runs).toBe(1);
+      expect(page.state().status).toBe("unconfirmed");
+    } finally {await request(page.url+"/cancel",{method:"POST"});await task;}
+  });
+
   it("refresh cancels the previous request before starting another; cancel leaves no server",async()=>{
     let page!:PairPage,runs=0,active=0,maximum=0,cancelled=0;
     const task=runPairPage({ready:async current=>{page=current;},open:async()=>true,complete:async()=>{throw Error("must not start");},

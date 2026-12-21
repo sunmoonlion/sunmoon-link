@@ -132,6 +132,27 @@ describe("pair", () => {
     } finally { rmSync(h.home, { recursive: true, force: true }); }
   });
 
+  it.each([
+    { sequence: ["issuing", "unconfirmed"] },
+    { sequence: ["issuing", "pending"] },
+    { sequence: ["unconfirmed"], cancel: true },
+    { sequence: ["delivered"] },
+    { sequence: ["issuing"] },
+    { sequence: [] },
+  ])("stops on uncertain receipt %o without saving or reissuing", async ({ sequence, cancel }) => {
+    const h = harness([created, ...sequence.map(status => ({status: 200, body: {status}}))]);
+    if (cancel) h.cancel();
+    try {
+      expect(await h.run()).toBe(1);
+      expect(h.final()).toMatchObject({status:"unconfirmed"});
+      expect(h.output()).toContain("原确认码");
+      expect(h.output()).not.toContain("重新获取");
+      expect(h.output()).not.toContain(SECRET);
+      expect(existsSync(h.configPath)).toBe(false);
+      expect(h.calls.filter(call => call.url.endsWith("/requests"))).toHaveLength(1);
+    } finally { rmSync(h.home, { recursive: true, force: true }); }
+  });
+
   it("cancels without saving and reports expiry, denial and reuse", async () => {
     const cases: { replies: PairResponse[]; jump?: number; cancel?: boolean; code: number; text: string }[] = [
       { replies: [created, { status: 200, body: { status: "cancelled" } }], cancel: true, code: 6, text: "已取消连接" },
@@ -152,7 +173,7 @@ describe("pair", () => {
   });
 
   it("emits memory-only progress without secrets or status files", async () => {
-    const h = harness([created, { status: 429, body: { error: "slow_down" } }, {
+    const h = harness([created, { status: 429, body: { error: "slow_down" } }, {status:200,body:{status:"issuing"}}, {
       status: 200,
       body: { status: "approved", relay_url: "wss://relay.example/relay", relay_user: "owner", agent_token: TOKEN, agent_token_expires_at: "2026-11-09T00:00:00Z" },
     }]);

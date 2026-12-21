@@ -96,6 +96,18 @@ describe("served pairing page completion",()=>{
     }finally{startup.resolve();controller.abort();await task;}
   });
 
+  it.each(['issuing','unconfirmed'])("hides the old code and refresh when %s",async status=>{
+    const fetcher=vi.fn().mockResolvedValueOnce(result({event:'code',user_code:'ABCD-2345'}));
+    const ui=browser(await html(),'http://127.0.0.1/setup/test',fetcher);
+    await wait();
+    fetcher.mockResolvedValueOnce(result({event:'result',status,message:'请回网站核对'}));
+    await ui.poll();
+    expect(ui.elements.get('message')!.textContent).toBe('请回网站核对');
+    expect(ui.elements.get('code')!.textContent).toBe('');
+    for(const id of ['copy','refresh','verify'])expect(ui.elements.get(id)!.hidden).toBe(true);
+    expect(ui.close).not.toHaveBeenCalled();
+  });
+
   it("does not finish at approval or startup failure; retry remains available until connected",async()=>{
     const fetcher=vi.fn().mockResolvedValueOnce(result({event:'result',status:'approved'}));
     const ui=browser(await html(),'http://127.0.0.1/setup/test',fetcher);

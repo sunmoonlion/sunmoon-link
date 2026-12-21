@@ -94,11 +94,11 @@ async function poll(){
     if(state.verify_url)byId('verify').href=state.verify_url;else byId('verify').removeAttribute('href');
     online=state.status==='connected';
     byId('next').hidden=!online;byId('done').hidden=!online;byId('cancel').hidden=online;
-    byId('refresh').hidden=online||state.status==='starting';
+    byId('refresh').hidden=online||['starting','issuing','unconfirmed','approved'].includes(state.status);
     byId('refresh').textContent=state.status==='startup-failed'?'重试':'重新获取';
     if(online){clearInterval(pollTimer);await command('done');}
   }catch{
-    if(!finished&&!commandPending)byId('message').textContent='本机接入页已停止，请在托盘点『重新颁发令牌』。';
+    if(!finished&&!commandPending)byId('message').textContent='本机接入页已停止，请先到网站核对原申请和电脑连接状态。';
   }finally{polling=false;}
 }
 pollTimer=setInterval(poll,1000);poll();
@@ -185,7 +185,17 @@ export async function runPairPage(options:{
   const stop=async()=>{if(closing)return;closing=true;cancelled=true;await generation;await page.close();finish();};
   // Refresh cancels a pending request before a new request starts. Never overlap generations.
   // createPairPage dispatches this through the same small command surface.
-  const refresh=async()=>{if(closing||refreshing)return;refreshing=true;try{cancelled=true;await generation;if(!closing)begin();}finally{refreshing=false;}};
+  const canRefresh=()=>!closing && !["starting","issuing","unconfirmed","approved","connected"].includes(page.state().status??"");
+  const refresh=async()=>{
+    if(refreshing||!canRefresh())return;
+    refreshing=true;
+    try{
+      cancelled=true;
+      await generation;
+      // The previous request may have been approved while cancel was in flight.
+      if(canRefresh())begin();
+    }finally{refreshing=false;}
+  };
   const abort=()=>void stop();options.signal?.addEventListener("abort",abort,{once:true});
   const timer=setTimeout(abort,options.lifetimeMs??30*60*1000);
   try{

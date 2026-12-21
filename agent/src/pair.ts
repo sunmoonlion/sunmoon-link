@@ -91,8 +91,16 @@ export function emitStatus(opts: { progress?: (state: PairProgress) => void }, v
   opts.progress?.(value);
 }
 
-async function cancelRequest(opts: PairRunOptions, requestId: string, secret: string): Promise<void> {
-  await opts.post(endpoint(opts.webOrigin, `/api/agent-pairing/requests/${requestId}/cancel`), { device_secret: secret });
+function unconfirmed(opts: PairRunOptions, detail = "连接结果待核。"): number {
+  return fail(opts, "unconfirmed: " + detail + "请回网站用原确认码核对，不要重复申请。");
+}
+
+async function cancelRequest(opts: PairRunOptions, requestId: string, secret: string): Promise<number> {
+  const response = await opts.post(endpoint(opts.webOrigin, `/api/agent-pairing/requests/${requestId}/cancel`), { device_secret: secret }).catch(() => null);
+  if (response?.status !== 200 || (response.body as { status?: string } | null)?.status !== "cancelled") {
+    return unconfirmed(opts);
+  }
+  return done(opts, PAIR_EXIT.cancelled, "cancelled: 已取消连接。");
 }
 
 export async function runPair(opts: PairRunOptions): Promise<number> {
@@ -129,25 +137,30 @@ export async function runPair(opts: PairRunOptions): Promise<number> {
   emitStatus(opts, { event: "code", user_code: userCode, expires_at: new Date(deadline).toISOString(), verify_url: openable });
   const pause = interval * 1000;
   let extra = 0;
+  let issuing = false;
   while (clock() < deadline) {
-    if (opts.cancelled?.()) { await cancelRequest(opts, requestId, secret); return done(opts, PAIR_EXIT.cancelled, "cancelled: 已取消连接。"); }
+    if (opts.cancelled?.()) return cancelRequest(opts, requestId, secret);
     await opts.sleep(pause + extra);
     extra = 0;
-    if (opts.cancelled?.()) { await cancelRequest(opts, requestId, secret); return done(opts, PAIR_EXIT.cancelled, "cancelled: 已取消连接。"); }
-    const polled = await opts.post(endpoint(opts.webOrigin, `/api/agent-pairing/requests/${requestId}/poll`), { device_secret: secret });
-    if (polled.status === 429) { extra = pause; continue; }
-    if (polled.status === 404) return fail(opts, "not-found: 连接没有完成，请重新获取。");
-    if (polled.status === 503) return fail(opts, "unavailable: 连接服务暂不可用，请稍后再试。");
-    if (polled.status !== 200) return fail(opts, "not-found: 连接没有完成，请重新获取。");
+    if (opts.cancelled?.()) return cancelRequest(opts, requestId, secret);
+    const polled = await opts.post(endpoint(opts.webOrigin, `/api/agent-pairing/requests/${requestId}/poll`), { device_secret: secret }).catch(() => null);
+    if (polled?.status === 429) { extra = pause; continue; }
+    if (polled?.status !== 200 || !polled.body || typeof polled.body !== "object") return unconfirmed(opts);
     const body = polled.body as Record<string, unknown>;
-    if (body.status === "pending") continue;
+    if (body.status === "pending" && !issuing) continue;
+    if (body.status === "issuing") {
+      if (!issuing) emitStatus(opts, { event: "issuing", status: "issuing", message: "已允许，正在签发连接凭据。请稍候。" });
+      issuing = true;
+      continue;
+    }
     if (body.status === "expired") return done(opts, PAIR_EXIT.expired, "expired: 确认码已过期，请重新获取。");
     if (body.status === "denied") return done(opts, PAIR_EXIT.denied, "denied: 确认码已被拒绝，请重新获取。");
     if (body.status === "cancelled") return done(opts, PAIR_EXIT.cancelled, "cancelled: 已取消连接。");
-    if (body.status === "delivered") return fail(opts, "delivered: 确认码已经用过，请重新获取。");
-    if (body.status === "approved") return await accept(opts, body);
-    return fail(opts, "not-found: 连接没有完成，请重新获取。");
+    if (body.status === "delivered") return unconfirmed(opts, "确认码已经用过。");
+    if (body.status === "approved") return accept(opts, body).catch(() => unconfirmed(opts, "无法确认是否已保存连接。"));
+    return unconfirmed(opts);
   }
+  if (issuing) return unconfirmed(opts);
   return done(opts, PAIR_EXIT.expired, "expired: 确认码已过期，请重新获取。");
 }
 
@@ -156,9 +169,9 @@ async function accept(opts: PairRunOptions, body: Record<string, unknown>): Prom
   const relayUrl = body.relay_url;
   const relayUser = body.relay_user;
   if (typeof token !== "string" || !token || typeof relayUrl !== "string" || typeof relayUser !== "string" || !relayUser.trim()) {
-    return fail(opts, "invalid: 连接服务返回的内容无法使用，请重新获取。");
+    return unconfirmed(opts, "连接凭据不完整。");
   }
-  if (relayUrl !== opts.relayUrl) return fail(opts, "invalid: 会合点与安装包不一致，没有保存连接。");
+  if (relayUrl !== opts.relayUrl) return unconfirmed(opts, "会合点与安装包不一致，没有保存连接。");
   registerSecret(token);
   if (opts.stopIfRunning) await opts.stopIfRunning();
   let cfg: AgentConfig;
