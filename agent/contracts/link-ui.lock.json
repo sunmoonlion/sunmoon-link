@@ -1,11 +1,14 @@
 {
-  "inventory.json": "2d7d8995c8288fdcbe4b30b78aff4a6b3d4824b560c0d7b1ded00de6420fb5e5",
+  "inventory.json": "f7529f3a1d8ed555fe70c7413617dd76ce025dbc349bf8c227f84d10cbf22999",
   "request.schema.json": "fa12eeeeedf8aa0ee8c82831ba19a545836325f6e98a3b77581b52e828ecdcda",
-  "report.schema.json": "d653f8bfde2ccd28dde44ce6545c6e4f38a2795758f7d9236e27dc612860e56c",
-  "sample.json": "cb9a7f46b231c3aa759f60691177f734e3d127e54cc9c89bba42e15c8af7c74f",
+  "report.schema.json": "d4231d9699b4e1e5b9ef4b9034478c927d331259dca091e584491f4abc1f8163",
+  "sample.json": "fd668ac1d0812d3b93b2b77827dc1a0b32938c5304a1ce3237c5c049eb6fca45",
   "begin.schema.json": "ef8e14513bbdb622c2b0fd1e2651477b8c26d2927e056261d5835d32433ceacb",
   "decision.schema.json": "0775cc8f81e129f54e68d14336b2eeec57122d29ecd092413a8d99b3d9e59240",
   "receipt.schema.json": "f451747d8a62c3a15bf713d256268970f4d899c65c88f5a45438178e2fc03e94",
   "key.schema.json": "c4d2b86867d723534f4bb3c5106e3b81f87bb004f0204bb53fbe3bb54be1a91b",
+  "pick.schema.json": "eaecf25df7540f2584deadc4b88fb21aefc876350271b2c4b37039bfb6dad581",
+  "release.schema.json": "167ceef849ef615427c5c36425e88b429c115d8ead0961eb1ae3a864d0005a0e",
+  "original.schema.json": "2b9b12799320b03177e24e51bc3e6cde436680e7514da59c5b185064a5c79b47",
   "begin.sample.json": "cdfe0549b89a0a23e609a7c4d403cb9804a82e77c3f61401123ea874764b2f3b"
 }

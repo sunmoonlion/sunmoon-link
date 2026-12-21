@@ -15,7 +15,8 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { LocalError } from "./localFiles.js";
+import { LocalError, LocalFiles } from "./localFiles.js";
+import { UiOriginal } from "./uiOriginal.js";
 import { canonicalPath, isUnderAny } from "./pathuri.js";
 
 export const SERVICE_CAPABILITY = "service-v1";
@@ -34,6 +35,7 @@ export const SERVICE_MAX_READ = 512 * 1024;
 const MAX_FILE = 64 * 1024 * 1024;
 const MAX_ENTRIES = 2000;
 const errors: Record<number, string> = {
+  [-32014]: "local_denied",
   [-32016]: "machine_not_connected", [-32015]: "file_changed", [-32010]: "outside_whitelist", [-32011]: "too_large", [-32012]: "not_found", [-32013]: "rate_limited",
   [-32700]: "Parse error", [-32600]: "Invalid Request", [-32601]: "Method not found", [-32602]: "Invalid params",
 };
@@ -63,6 +65,7 @@ const metadata = (s: fs.Stats) => ({ type: s.isSymbolicLink() ? "link" : s.isDir
 export class ServiceHandler {
   private active = 0;
   private readonly ui?: UiStream;
+  private readonly original?: UiOriginal;
   private tokens = 50;
   private last: number;
   private closed = false;
@@ -74,6 +77,7 @@ export class ServiceHandler {
     if (process.platform === "win32" && process.arch === "x64" && this.platform === "win32" &&
         opts.uiPair && opts.deviceId === opts.uiPair.device && opts.configDir === opts.uiPair.config) {
       this.ui = new UiStream(opts.uiPair,opts.version);
+      if (opts.files) this.original = new UiOriginal(opts.uiPair, new LocalFiles(opts));
     }
     this.last = (opts.now ?? Date.now)();
     this.runsWritable = opts.runsWritable === true && this.platform !== "win32";
@@ -81,7 +85,7 @@ export class ServiceHandler {
   async close(): Promise<void> {
     this.closed = true;
     for (const controller of this.aborts) controller.abort(); // a clone in flight stops when the stream goes
-    await Promise.all([this.ui?.close(),this.opts.files?.close()]);
+    await Promise.all([this.ui?.close(),this.original?.close(),this.opts.files?.close()]);
   }
   async receive(text: string, binary = false): Promise<string | null> {
     if (this.closed) return null;
@@ -135,6 +139,14 @@ export class ServiceHandler {
     }
     if (uiMethods.includes(method)) {
       if (!this.ui) throw new ServiceError(-32016);
+      if (method === inventory.actions.select || method === inventory.actions.release) {
+        if (!this.original) throw new ServiceError(-32016);
+        try {
+          return method === inventory.actions.select
+            ? await this.original.select(params)
+            : await this.original.release(params);
+        } catch { throw new ServiceError(-32014); }
+      }
       try { return this.ui.request(method,params); }
       catch { throw new ServiceError(-32602); }
     }

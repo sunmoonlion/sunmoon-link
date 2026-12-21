@@ -5,9 +5,12 @@ export const inventory = {
   "actions": {
     "begin": "ui/begin",
     "decide": "ui/decision",
-    "receipt": "ui/receipt"
+    "receipt": "ui/receipt",
+    "select": "ui/selectOriginal",
+    "release": "ui/releaseOriginal"
   },
   "readback": "scalar-and-manifest/v1",
+  "transfer": "picked-original/v1",
   "driver": "cua-driver",
   "version": "0.76.8",
   "mcp": "2025-06-18",

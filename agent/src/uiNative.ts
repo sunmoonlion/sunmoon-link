@@ -38,7 +38,8 @@ export interface LocalApproval {
 
 // The child sees only display fields, never a token, remote command or
 // application path. Close/cancel, stale answers and a dead dialog fail closed.
-export async function withLocalApproval<T>(control: UiControl, work: (host: LocalApproval) => Promise<T>) {
+export function openDialog(control: Pick<UiControl, "check" | "signal" | "stop" | "local">) {
+  control.check();
   const child = spawn(
     powershell(),
     ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", path.join(nativeDirectory, "ui-control.ps1")],
@@ -47,8 +48,7 @@ export async function withLocalApproval<T>(control: UiControl, work: (host: Loca
       stdio: ["pipe", "pipe", "pipe"],
     },
   );
-  let ending = false,
-    sequence = 0;
+  let ending = false;
   let pending: { event: string; resolve: (row: Fields) => void; reject: (reason: Error) => void } | undefined;
   const closed = new Promise<void>((resolve) => {
     child.once("close", () => {
@@ -108,8 +108,26 @@ export async function withLocalApproval<T>(control: UiControl, work: (host: Loca
       clearTimeout(timer);
     }
   }
-  const browser = control.request.task.target.mode === "browser";
   control.signal.addEventListener("abort", interrupt, { once: true });
+  async function close() {
+    ending = true;
+    control.signal.removeEventListener("abort", interrupt);
+    interrupt();
+    const timer = setTimeout(() => child.kill(), 1500);
+    try {
+      await closed;
+    } finally {
+      clearTimeout(timer);
+      lines.close();
+    }
+  }
+  return { ask, close };
+}
+
+export async function withLocalApproval<T>(control: UiControl, work: (host: LocalApproval) => Promise<T>) {
+  const browser = control.request.task.target.mode === "browser";
+  let sequence = 0;
+  const { ask, close } = openDialog(control);
   try {
     return await work({
       async launch() {
@@ -151,15 +169,6 @@ export async function withLocalApproval<T>(control: UiControl, work: (host: Loca
       },
     });
   } finally {
-    ending = true;
-    control.signal.removeEventListener("abort", interrupt);
-    interrupt();
-    const timer = setTimeout(() => child.kill(), 1500);
-    try {
-      await closed;
-    } finally {
-      clearTimeout(timer);
-      lines.close();
-    }
+    await close();
   }
 }

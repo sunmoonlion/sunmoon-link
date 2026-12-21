@@ -149,6 +149,17 @@ export class UiJournal {
     return record.payload;
   }
 
+  // The Windows selection never leaves this process. Persist only sealed
+  // digests, with separate evidence for an attempt and a local grant.
+  original(stage: "requested" | "approved", binding: string) {
+    check(this.pair.current());
+    fs.writeFileSync(path.join(this.dir, "original-" + stage), this.mac([this.key, stage, binding]), {
+      flag: "wx",
+      mode: 0o600,
+      flush: true,
+    });
+  }
+
   // Recovery can report an outcome. It cannot renew or continue an input.
   recover(): LocalReceipt {
     check(this.pair.current() && fs.lstatSync(this.dir).isDirectory() && proof(this.read("claim")) === proof(this.key));

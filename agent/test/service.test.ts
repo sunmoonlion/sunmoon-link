@@ -19,7 +19,7 @@ afterEach(async () => { await handler.close(); fs.rmSync(base, { recursive: true
 describe("service-v1 read boundary", () => {
   it("does not open a local UI action from an unpaired, unsupported or notification stream", async () => {
     const params = JSON.parse(fs.readFileSync(new URL("../contracts/link-ui.sample.json",import.meta.url),"utf8"));
-    for (const method of ["ui/begin","ui/decision","ui/receipt"]) {
+    for (const method of ["ui/begin","ui/decision","ui/receipt","ui/selectOriginal","ui/releaseOriginal"]) {
       expect((await rpc(method,params)).error.code).toBe(-32016);
       expect(await handler.receive(JSON.stringify({jsonrpc:"2.0",method,params}))).toBeNull();
       const result = await handler.receive(JSON.stringify({jsonrpc:"2.0",id:null,method,params}));

@@ -215,3 +215,54 @@ export function isLocalKey(row: unknown): row is LocalKey {
     typeof row.generation === "number" && Number.isSafeInteger(row.generation) && row.generation >= 1 && row.generation <= 2147483647 &&
     typeof row.task_digest === "string" && new RegExp("^[a-f0-9]{64}$", "u").test(row.task_digest);
 }
+
+export interface PickOriginal {
+  request: Begin;
+  receipt_digest: string;
+  basis: string;
+  file: FileListing;
+  workspace: string;
+  workspace_revision: string;
+  purpose: "personal_program_trial";
+  retention_minutes: 30;
+  issued: number;
+  expires: number;
+}
+export function isPickOriginal(row: unknown): row is PickOriginal {
+  return object(row) &&
+    Object.keys(row).length === 10 &&
+    isBegin(row.request) &&
+    typeof row.receipt_digest === "string" && new RegExp("^[a-f0-9]{64}$", "u").test(row.receipt_digest) &&
+    typeof row.basis === "string" && new RegExp("^[a-f0-9]{64}$", "u").test(row.basis) &&
+    isFileListing(row.file) &&
+    typeof row.workspace === "string" && new RegExp("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", "u").test(row.workspace) &&
+    typeof row.workspace_revision === "string" && new RegExp("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", "u").test(row.workspace_revision) &&
+    (row.purpose === "personal_program_trial") &&
+    (row.retention_minutes === 30) &&
+    typeof row.issued === "number" && Number.isSafeInteger(row.issued) && row.issued >= 1 && row.issued <= 9007199254740991 &&
+    typeof row.expires === "number" && Number.isSafeInteger(row.expires) && row.expires >= 1 && row.expires <= 9007199254740991;
+}
+
+export interface ReleaseOriginal {
+  transfer_digest: string;
+  challenge: string;
+}
+export function isReleaseOriginal(row: unknown): row is ReleaseOriginal {
+  return object(row) &&
+    Object.keys(row).length === 2 &&
+    typeof row.transfer_digest === "string" && new RegExp("^[a-f0-9]{64}$", "u").test(row.transfer_digest) &&
+    typeof row.challenge === "string" && new RegExp("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", "u").test(row.challenge);
+}
+
+export interface OriginalBytes {
+  transfer_digest: string;
+  challenge: string;
+  content: string;
+}
+export function isOriginalBytes(row: unknown): row is OriginalBytes {
+  return object(row) &&
+    Object.keys(row).length === 3 &&
+    typeof row.transfer_digest === "string" && new RegExp("^[a-f0-9]{64}$", "u").test(row.transfer_digest) &&
+    typeof row.challenge === "string" && new RegExp("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", "u").test(row.challenge) &&
+    typeof row.content === "string" && Array.from(row.content).length >= 4 && row.content.length <= 699052;
+}

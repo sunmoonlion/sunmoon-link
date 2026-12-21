@@ -163,6 +163,15 @@ $Pause.Enabled = $false
 $Take.Enabled = $false
 if ($IsBrowser) { $Allow.Text = '同意开临时浏览器' }
 $Window.CancelButton = $End
+if ($Request.mode -eq 'file') {
+    $script:Phase = 'pick'
+    $script:ChosenFile = $null
+    $Lead.Text = '核对原件、来源和目的地'
+    $Hint.Text = '请从 Link 已允许的本机目录选择上方原件。只会传送名称、大小和摘要均相符的一份文件。'
+    $Allow.Text = '在本机选择文件'
+    $Pause.Visible = $false
+    $Take.Visible = $false
+}
 function Start-UiSelection {
     $script:Phase = 'select'
     $Allow.Enabled = $false
@@ -173,6 +182,41 @@ function Start-UiSelection {
 }
 $Allow.Add_Click({
     switch ($script:Phase) {
+        'pick' {
+            $Picker = New-Object Windows.Forms.OpenFileDialog
+            $Picker.Title = '选择清单中的一份原件'
+            $Picker.Multiselect = $false
+            $Picker.DereferenceLinks = $false
+            $Picker.RestoreDirectory = $true
+            $Picker.AddExtension = $false
+            $Picker.CheckFileExists = $true
+            try {
+                if ($Picker.ShowDialog($Window) -ne [Windows.Forms.DialogResult]::OK) { return }
+                $File = $Picker.FileName
+                if (-not [SunMoonDesktop.Gate]::Unlocked() -or $File -notmatch '^[A-Za-z]:\\' -or
+                    $File -match '[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]' -or
+                    [IO.Path]::GetFileName($File) -cne $Request.name) {
+                    $Hint.Text = '请选择与清单同名的本机文件。此次未读取文件。'
+                    return
+                }
+                $script:ChosenFile = $File
+                $script:Phase = 'approveFile'
+                $Details.AppendText([Environment]::NewLine + '已选  ' + $File)
+                $Details.SelectionStart = $Details.TextLength
+                $Details.ScrollToCaret()
+                $Hint.Text = '请核对所选文件与上方工作区。允许后将再次核权，核对内容并交付一次。'
+                $Allow.Text = '仅允许本次交件'
+            } catch { $Window.Close() }
+            finally { $Picker.Dispose() }
+        }
+        'approveFile' {
+            if (-not [SunMoonDesktop.Gate]::Unlocked() -or [SunMoonDesktop.Gate]::Foreground() -ne $Window.Handle) { $Window.Close(); return }
+            $script:Phase = 'release'
+            $Allow.Enabled = $false
+            $End.Text = '撤回'
+            $Hint.Text = '正在核权和核对原件。请保持窗口在前台。已发文件请回原问题查收件记录。'
+            Send-UiReply @{event='picked';file=$script:ChosenFile}
+        }
         'initial' {
             if ($IsBrowser) {
                 $Allow.Enabled = $false
@@ -227,12 +271,15 @@ $Timer.Add_Tick({
             if ($Message.op -eq 'select' -and $script:Phase -eq 'opening' -and [int]$Message.pid -gt 0) {
                 $script:TargetPid = [int]$Message.pid
                 Start-UiSelection
+            } elseif ($Message.op -eq 'check' -and $script:Phase -eq 'release' -and [SunMoonDesktop.Gate]::Foreground() -eq $Window.Handle) {
+                Send-UiReply @{ event='checked'; sequence=$Message.sequence }
             } elseif ($Message.op -eq 'check' -and $script:Phase -eq 'active' -and -not $script:Paused -and (Test-UiTarget)) {
                 Send-UiReply @{ event='checked'; sequence=$Message.sequence }
             } else { throw 'scope changed' }
             $script:Reading = $Reader.ReadLineAsync()
         }
         $Front = [SunMoonDesktop.Gate]::Foreground()
+        if ($script:Phase -eq 'release' -and $Front -ne $Window.Handle) { $Window.Close(); return }
         if ($script:Phase -eq 'scanning' -and $Front -ne [IntPtr]::Zero -and $Front -ne $Window.Handle) {
             $Match = Find-ApprovedApp $Front
             if (-not $Match) { return }

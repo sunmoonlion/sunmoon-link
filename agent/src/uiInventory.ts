@@ -197,6 +197,7 @@ export function inspectDriver(config: string, version: string, signal: AbortSign
   return verifiedDriver(config, version, deadline, async (tools) => ({
     status: "inspected",
     readback: inventory.readback,
+    transfer: inventory.transfer,
     driver: inventory.driver,
     version: inventory.version,
     binary: inventory.files["cua-driver.exe"],
