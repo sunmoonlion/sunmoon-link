@@ -159,7 +159,7 @@ export class UiControl {
     this.journal.save(this.state);
   }
 
-  finish(result?: string) {
+  finish(result?: NonNullable<LocalReceipt["value"]>) {
     clearInterval(this.watchdog);
     this.observe();
     check(!this.finished);

@@ -53,10 +53,19 @@ export function validateBegin(raw: unknown, pair: Pair): Begin {
       task.expires > task.issued &&
       task.expires - task.issued <= 300,
   );
+  const fields = [form.echo, form.label];
+  if (typeof form.format === "object") {
+    fields.push(form.format.version_label, form.format.bytes_label, form.format.sha256_label);
+  }
+  const labels = [form.heading, form.textbox, form.button, task.account, ...fields];
   check(
-    new Set([form.heading, form.textbox, form.button, form.echo, form.label, task.account]).size === 6 &&
-      !form.echo.startsWith(form.label) &&
-      !form.label.startsWith(form.echo),
+    new Set(labels).size === labels.length &&
+      fields.every(
+        (name, i) =>
+          name === name.trim() &&
+          !/[\u0080-\u009f\u2028-\u202e\u2066-\u2069]/u.test(name) &&
+          fields.every((other, j) => i === j || !other.startsWith(name)),
+      ),
   );
   if (target.mode === "browser") {
     const site = new URL(target.site);
@@ -112,7 +121,7 @@ export class UiJournal {
     }
   }
 
-  // Retain only the binding digests and confirmed scalar result. A window
+  // Retain only the binding digests and confirmed scalar or listing. A window
   // handle, account, title, form, input, challenge or token never goes to disk.
   save(receipt: LocalReceipt) {
     check(isLocalReceipt(receipt) && proof(identity(receipt)) === proof(this.key));

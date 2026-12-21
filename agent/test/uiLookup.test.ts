@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Call, Fields } from "../src/uiChannel.js";
+import type { Form } from "../src/uiReadback.js";
 import { type LocalGuard, lookup } from "../src/uiLookup.js";
 import { prepareBrowser } from "../src/uiTarget.js";
 import { inventory } from "../src/uiInventory.generated.js";
@@ -33,7 +34,23 @@ const launch = {
 const fresh = { mode: "browser", preparedPid: 31, site: url } as const;
 const app = { mode: "desktop" } as const;
 
-function harness(adapt: (result: any, count: number, op: string) => void = () => {}) {
+const manifest = {
+  ...form,
+  label: "发货明细",
+  format: { kind: "file_manifest", version_label: "文件版本", bytes_label: "字节数", sha256_label: "SHA-256" },
+} as const;
+const file = {
+  name: "shipments.csv",
+  version: "r13",
+  bytes: 544,
+  sha256: "c69056675267b8c936480a3123426540ce092daf463bb5a00f032a80c0359f60",
+};
+const metadata = ["发货明细 " + file.name, "文件版本 " + file.version, "字节数 544", "SHA-256 " + file.sha256];
+
+function harness(
+  adapt: (result: any, count: number, op: string) => void = () => {},
+  result: string[] = [form.label + " 2026-05-04"],
+) {
   let snapshot = 0,
     typed = false,
     submitted = false,
@@ -67,7 +84,7 @@ function harness(adapt: (result: any, count: number, op: string) => void = () =>
         tabs: [{ tab_id: tab.tab_id, url, active: true }],
       };
     const text: string[] = [form.heading, form.account];
-    if (submitted) text.push(form.echo + " " + key, form.label + " 2026-05-04");
+    if (submitted) text.push(form.echo + " " + key, ...result);
     if (name === "get_browser_state") {
       expect(args).toEqual({ ...tab, ...inventory.views.get_browser_state });
       const id = "p" + ++snapshot;
@@ -173,7 +190,7 @@ function harness(adapt: (result: any, count: number, op: string) => void = () =>
     cancel: () => {
       cancelled = true;
     },
-    run: (mode: typeof fresh | typeof app) => lookup(call, guard, window, mode, form, key),
+    run: (mode: typeof fresh | typeof app, spec: Form = form) => lookup(call, guard, window, mode, spec, key),
   };
 }
 
@@ -197,6 +214,33 @@ describe("local form evidence", () => {
   });
 
   for (const mode of [fresh, app]) {
+    it("verifies one " + mode.mode + " listing without an export or file read", async () => {
+      const h = harness(undefined, metadata);
+      expect(await h.run(mode, manifest)).toEqual(file);
+      expect(h.sent).toEqual(mode === app ? ["type_text", "click"] : ["browser_type", "browser_click"]);
+      await expect(harness(undefined, metadata).run(mode)).rejects.toThrow();
+      await expect(harness().run(mode, manifest)).rejects.toThrow();
+    });
+    it("stops " + mode.mode + " on missing, ambiguous or unsafe source fields", async () => {
+      for (const invalid of [
+        metadata.slice(0, 3),
+        [...metadata, metadata[0]],
+        [...metadata, "路径 D:/orders"],
+        [metadata[0], metadata[1], metadata[2], metadata[1]],
+        ...["../file", "ORDERS..csv", "arguments.JSON", "LPT1.txt", "D:/orders"].map((name) => [
+          "发货明细 " + name,
+          ...metadata.slice(1),
+        ]),
+        metadata.with(1, "文件版本 "),
+        metadata.with(3, "SHA-256 unknown"),
+        ...["0", "0544", "5e3", "524289"].map((n) => metadata.with(2, "字节数 " + n)),
+      ]) {
+        const h = harness(undefined, invalid);
+        await expect(h.run(mode, manifest)).rejects.toThrow();
+        expect(h.sent).toHaveLength(2);
+      }
+    });
+
     it("matches fresh " + mode.mode + " controls for each input and verifies the actual result", async () => {
       const h = harness();
       expect(await h.run(mode)).toBe("2026-05-04");

@@ -83,7 +83,14 @@ describe("Link service scope", () => {
           observations: [
             account,
             form.heading,
-            ...(queries ? [form.echo + " " + key, form.label + " 2026-04-15"] : []),
+            ...(queries
+              ? [
+                  form.echo + " " + key,
+                  ...(typeof form.format === "string"
+                    ? [form.label + " 2026-04-15"]
+                    : [form.label + " shipments.csv", "版本 r13", "长度 544", "SHA-256 " + "a".repeat(64)]),
+                ]
+              : []),
           ].map((label) => ({ role: "Text", label })),
         };
       });
@@ -136,6 +143,41 @@ describe("Link service scope", () => {
     expect(second.request("ui/begin", req)).toEqual(final);
     expect(useDriver).toHaveBeenCalledTimes(1);
     await second.close();
+  });
+  it("seals one manifest to the approved task and refuses extra or ambiguous controls", async () => {
+    const labels = {
+      kind: "file_manifest",
+      version_label: "版本",
+      bytes_label: "长度",
+      sha256_label: "SHA-256",
+    } as const;
+    req.task.form = { ...req.task.form, label: "发货明细", format: labels };
+    for (const changed of [
+      { path: "/any" },
+      { bytes_label: "SH" },
+      { version_label: req.task.account },
+      { version_label: "版本\u202e" },
+    ]) {
+      const task = { ...req.task, form: { ...req.task.form, format: { ...labels, ...changed } } };
+      expect(() => stream.request("ui/begin", { ...req, task, task_digest: proof(task) })).toThrow();
+    }
+    expect(useDriver).not.toHaveBeenCalled();
+    req.task_digest = proof(req.task);
+    stream.request("ui/begin", req);
+    for (const step of ["fill", "query"]) {
+      await vi.waitFor(() => expect(poll().pending).toBe(step));
+      allow(poll());
+    }
+    await vi.waitFor(() => expect(poll().status).toBe("completed"));
+    const state = poll();
+    expect(state.value).toEqual({ name: "shipments.csv", version: "r13", bytes: 544, sha256: "a".repeat(64) });
+    expect(state.events.at(-1)?.proof).toBe(proof([state.events.at(-2)?.proof, "verified", state.value]));
+    await stream.close();
+    const reconnect = new UiStream(pair, "0.5.9");
+    expect(reconnect.request("ui/receipt", identity(req))).toEqual(state);
+    expect(reconnect.request("ui/begin", req)).toEqual(state);
+    expect(queries).toBe(1);
+    await reconnect.close();
   });
   it("loses authority on stream close and cannot reopen with a new generation", async () => {
     stream.request("ui/begin", req);

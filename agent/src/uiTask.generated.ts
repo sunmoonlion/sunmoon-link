@@ -67,7 +67,7 @@ export function isLocalTask(row: unknown): row is LocalTask {
 }
 
 export interface LookupForm {
-  format: "date" | "decimal";
+  format: "date" | "decimal" | ManifestLabels;
   heading: string;
   textbox: string;
   button: string;
@@ -77,12 +77,27 @@ export interface LookupForm {
 export function isLookupForm(row: unknown): row is LookupForm {
   return object(row) &&
     Object.keys(row).length === 6 &&
-    (row.format === "date" || row.format === "decimal") &&
+    ((row.format === "date" || row.format === "decimal") || isManifestLabels(row.format)) &&
     typeof row.heading === "string" && new RegExp("^[A-Za-z0-9_().\\-\\u4e00-\\u9fff][A-Za-z0-9 _()./\\-\\u4e00-\\u9fff]{0,62}[A-Za-z0-9_().\\-\\u4e00-\\u9fff]$", "u").test(row.heading) &&
     typeof row.textbox === "string" && new RegExp("^[A-Za-z0-9_().\\-\\u4e00-\\u9fff][A-Za-z0-9 _()./\\-\\u4e00-\\u9fff]{0,62}[A-Za-z0-9_().\\-\\u4e00-\\u9fff]$", "u").test(row.textbox) &&
     typeof row.button === "string" && new RegExp("^[A-Za-z0-9_().\\-\\u4e00-\\u9fff][A-Za-z0-9 _()./\\-\\u4e00-\\u9fff]{0,62}[A-Za-z0-9_().\\-\\u4e00-\\u9fff]$", "u").test(row.button) &&
     typeof row.echo === "string" && new RegExp("^[A-Za-z0-9_().\\-\\u4e00-\\u9fff][A-Za-z0-9 _()./\\-\\u4e00-\\u9fff]{0,62}[A-Za-z0-9_().\\-\\u4e00-\\u9fff]$", "u").test(row.echo) &&
     typeof row.label === "string" && new RegExp("^[A-Za-z0-9_().\\-\\u4e00-\\u9fff][A-Za-z0-9 _()./\\-\\u4e00-\\u9fff]{0,62}[A-Za-z0-9_().\\-\\u4e00-\\u9fff]$", "u").test(row.label);
+}
+
+export interface ManifestLabels {
+  kind: "file_manifest";
+  version_label: string;
+  bytes_label: string;
+  sha256_label: string;
+}
+export function isManifestLabels(row: unknown): row is ManifestLabels {
+  return object(row) &&
+    Object.keys(row).length === 4 &&
+    (row.kind === "file_manifest") &&
+    typeof row.version_label === "string" && Array.from(row.version_label).length >= 1 && row.version_label.length <= 120 && new RegExp("^[^\\x00-\\x1f\\x7f]+$", "u").test(row.version_label) &&
+    typeof row.bytes_label === "string" && Array.from(row.bytes_label).length >= 1 && row.bytes_label.length <= 120 && new RegExp("^[^\\x00-\\x1f\\x7f]+$", "u").test(row.bytes_label) &&
+    typeof row.sha256_label === "string" && Array.from(row.sha256_label).length >= 1 && row.sha256_label.length <= 120 && new RegExp("^[^\\x00-\\x1f\\x7f]+$", "u").test(row.sha256_label);
 }
 
 export interface Begin {
@@ -127,6 +142,21 @@ export function isDecision(row: unknown): row is Decision {
     (typeof row.challenge === "string" && new RegExp("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", "u").test(row.challenge) || row.challenge === null);
 }
 
+export interface FileListing {
+  name: string;
+  bytes: number;
+  sha256: string;
+  version: string;
+}
+export function isFileListing(row: unknown): row is FileListing {
+  return object(row) &&
+    Object.keys(row).length === 4 &&
+    typeof row.name === "string" && new RegExp("^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$", "u").test(row.name) &&
+    typeof row.bytes === "number" && Number.isSafeInteger(row.bytes) && row.bytes >= 1 && row.bytes <= 524288 &&
+    typeof row.sha256 === "string" && new RegExp("^[a-f0-9]{64}$", "u").test(row.sha256) &&
+    typeof row.version === "string" && new RegExp("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", "u").test(row.version);
+}
+
 export interface LocalEvent {
   stage: "claimed" | "launch_sent" | "launched" | "approved" | "fill_sent" | "filled" | "query_sent" | "verified";
   proof: string;
@@ -150,7 +180,7 @@ export interface LocalReceipt {
   events: LocalEvent[];
   challenge: string | null;
   pending: "launch" | "fill" | "query" | null;
-  value: string | null;
+  value: string | FileListing | null;
 }
 export function isLocalReceipt(row: unknown): row is LocalReceipt {
   return object(row) &&
@@ -166,7 +196,7 @@ export function isLocalReceipt(row: unknown): row is LocalReceipt {
     Array.isArray(row.events) && row.events.length >= 1 && row.events.length <= 8 && row.events.every((item: unknown) => isLocalEvent(item)) &&
     (typeof row.challenge === "string" && new RegExp("^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", "u").test(row.challenge) || row.challenge === null) &&
     ((row.pending === "launch" || row.pending === "fill" || row.pending === "query") || row.pending === null) &&
-    (typeof row.value === "string" || row.value === null);
+    (typeof row.value === "string" && row.value.length <= 32 || isFileListing(row.value) || row.value === null);
 }
 
 export interface LocalKey {

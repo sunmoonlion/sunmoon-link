@@ -196,6 +196,7 @@ export function inspectDriver(config: string, version: string, signal: AbortSign
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(12_000)]);
   return verifiedDriver(config, version, deadline, async (tools) => ({
     status: "inspected",
+    readback: inventory.readback,
     driver: inventory.driver,
     version: inventory.version,
     binary: inventory.files["cua-driver.exe"],

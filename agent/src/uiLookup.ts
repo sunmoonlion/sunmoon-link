@@ -4,6 +4,8 @@ import { bindTab, checkWindow, type LocalWindow, requireTarget } from "./uiTarge
 
 export type Surface = { mode: "browser"; preparedPid: number; site: string } | { mode: "desktop" };
 
+type Readback = NonNullable<ReturnType<typeof verifyView>>;
+
 export type Input = "fill" | "query";
 export interface LocalGuard {
   // Must fail on lost focus, session change, revocation, or a stale operation.
@@ -11,7 +13,7 @@ export interface LocalGuard {
   ready(input: Input): Promise<void>;
   // The original action number and intended effect are durable before input.
   sending(input: Input, revision: string): Promise<void>;
-  verified(input: Input, revision: string, value?: string): Promise<void>;
+  verified(input: Input, revision: string, value?: Readback): Promise<void>;
 }
 
 function browserReceipt(receipt: Fields, args: Fields) {
@@ -62,7 +64,7 @@ export async function lookup(
   surface: Surface,
   form: Form,
   key: string,
-): Promise<string> {
+): Promise<Readback> {
   requireTarget(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(key));
   const checked: Call = async (name, args) => {
     await guard.check();

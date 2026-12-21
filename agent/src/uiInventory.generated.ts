@@ -7,6 +7,7 @@ export const inventory = {
     "decide": "ui/decision",
     "receipt": "ui/receipt"
   },
+  "readback": "scalar-and-manifest/v1",
   "driver": "cua-driver",
   "version": "0.76.8",
   "mcp": "2025-06-18",

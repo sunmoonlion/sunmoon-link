@@ -22,7 +22,9 @@ export function prompt(control: UiControl) {
       "页面  " + form.heading,
       "账号标识  " + task.account,
       "向「" + form.textbox + "」填入 " + task.key + " 并点击一次「" + form.button + "」",
-      "仅回传「" + form.label + "」和核验回执到原问题，零费用。",
+      typeof form.format === "string"
+        ? "仅回传「" + form.label + "」和核验回执到原问题，零费用。"
+        : "仅回传「" + form.label + "」的文件名、版本、字节数、SHA-256 和核验回执。零费用，不传文件。",
       "不允许发送图片。有效至 " + new Date(task.expires * 1000).toLocaleTimeString("zh-CN"),
     ],
   };

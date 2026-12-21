@@ -1,7 +1,7 @@
 // Match a complete structured view. Handles never cross a snapshot or leave
 // Link. Evidence sent to the original task contains no window or page text.
 import { object, type Call, type Fields } from "./uiChannel.js";
-import type { LookupForm } from "./uiTask.generated.js";
+import { isFileListing, type LookupForm } from "./uiTask.generated.js";
 import { inventory } from "./uiInventory.generated.js";
 import { type LocalWindow, type Tab, one, requireTarget, rows } from "./uiTarget.js";
 
@@ -177,8 +177,27 @@ export function verifyView(state: View, form: Form, key: string, phase: "empty" 
     requireTarget(facts.length === 0);
     return;
   }
-  requireTarget(facts.length === 2 && one(facts.filter((s) => s.startsWith(echo))) === echo + " " + key);
-  const value = one(facts.filter((s) => s.startsWith(label + " "))).slice(label.length + 1);
+  const field = (name: string) => one(facts.filter((s) => s.startsWith(name + " "))).slice(name.length + 1);
+  requireTarget(facts.length === (typeof form.format === "string" ? 2 : 5) && field(echo) === key);
+  const value = field(label);
+  if (typeof form.format === "object") {
+    const size = field(form.format.bytes_label);
+    requireTarget(/^[1-9][0-9]{0,5}$/.test(size));
+    const listing = {
+      name: value,
+      version: field(form.format.version_label),
+      bytes: Number(size),
+      sha256: field(form.format.sha256_label),
+    };
+    requireTarget(
+      isFileListing(listing) &&
+        !value.endsWith(".") &&
+        !value.includes("..") &&
+        value.toLowerCase() !== "arguments.json" &&
+        !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(value),
+    );
+    return listing;
+  }
   if (form.format === "decimal") {
     requireTarget(/^-?(0|[1-9][0-9]{0,19})(\.[0-9]{1,10})?$/.test(value));
   } else {
