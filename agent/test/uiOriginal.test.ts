@@ -77,9 +77,13 @@ beforeEach(() => {
   });
   vi.mocked(openDialog).mockImplementation(() => ({
     ask: async (event, data: any) => {
-      if (event === "picked") {
+      if (event === "selected") {
         expect(JSON.stringify(data)).toContain(pick.workspace);
         expect(JSON.stringify(data)).not.toContain(pair.user);
+        return { event, file: selected };
+      }
+      if (event === "picked") {
+        expect(data).toEqual({ op: "confirm" });
         return { event, file: selected };
       }
       return { event, sequence: data.sequence };
@@ -140,7 +144,6 @@ it.each([
   "challenge",
   "lost",
   "denied",
-  "outside",
   "hardlink",
   "symlink",
   "truncated",
@@ -148,9 +151,6 @@ it.each([
   "overlong",
   "changed while reading",
 ])("stops with no second pick on %s", async (mode) => {
-  const outside = path.join(base, pick.file.name);
-  fs.writeFileSync(outside, contents);
-  if (mode === "outside") selected = outside;
   if (mode === "denied") {
     vi.mocked(openDialog).mockImplementationOnce(() => {
       throw Error("denied");
@@ -163,6 +163,8 @@ it.each([
     if (mode === "challenge") ticket.challenge = randomUUID();
     if (mode === "hardlink") fs.linkSync(selected, path.join(root, "alias"));
     if (mode === "symlink") {
+      const outside = path.join(base, pick.file.name);
+      fs.writeFileSync(outside, contents);
       fs.unlinkSync(selected);
       fs.symlinkSync(outside, selected);
     }
@@ -182,4 +184,43 @@ it.each([
   pair.current = () => true;
   await expect(new UiOriginal(pair, files).select(pick)).rejects.toThrow();
   expect(openDialog).toHaveBeenCalledTimes(1);
+});
+
+it("does not consume a pick or open a dialog without local roots", async () => {
+  const denied = new LocalFiles({
+    roots: () => [],
+    configDir: pair.config,
+    codexHome: path.join(base, "home"),
+    platform: "linux",
+  });
+  const empty = new UiOriginal(pair, denied);
+  await expect(empty.select(pick)).rejects.toThrow();
+  await empty.close();
+  expect(openDialog).not.toHaveBeenCalled();
+  await expect(transfer.select(pick)).resolves.toHaveProperty("challenge");
+});
+
+it("refuses an outside path before consent and checks again on release", async () => {
+  const read = vi.spyOn(files, "read");
+  let steps = 0;
+  vi.mocked(openDialog).mockImplementationOnce(() => ({
+    ask: async (event, data: any) => {
+      if (event === "selected") {
+        if (!steps++) return { event, file: path.join(base, pick.file.name) };
+        expect(data).toEqual({ op: "outside" });
+        return { event, file: selected };
+      }
+      if (event === "picked") {
+        expect(steps).toBe(2);
+        return { event, file: selected };
+      }
+      return { event, sequence: data.sequence };
+    },
+    close: async () => {},
+  }));
+  const ticket = await transfer.select(pick);
+  expect(read).not.toHaveBeenCalled();
+  root = path.join(base, "other");
+  await expect(transfer.release(ticket)).rejects.toMatchObject({ code: "outside_whitelist" });
+  expect(read.mock.calls.map(([kind]) => kind)).toEqual(["meta"]);
 });

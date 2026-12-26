@@ -12,7 +12,8 @@ using System.Text;
 namespace SunMoonDesktop {
   public static class Gate {
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int cmd);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
     [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr hwnd);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int id);
@@ -55,6 +56,12 @@ namespace SunMoonDesktop {
     public static IntPtr Foreground() {
       IntPtr h = GetForegroundWindow();
       return IsWindowVisible(h) && IsWindowEnabled(h) && !IsIconic(h) ? h : IntPtr.Zero;
+    }
+    public static void Reveal(IntPtr hwnd) {
+      // Node starts this helper with SW_HIDE, so the first WinForms window can
+      // stay invisible while ShowDialog waits. SW_SHOWNA shows it without
+      // taking the foreground.
+      if (hwnd != IntPtr.Zero) ShowWindow(hwnd, 8);
     }
     public static int Owner(IntPtr hwnd) {
       int id;
@@ -200,12 +207,9 @@ $Allow.Add_Click({
                     return
                 }
                 $script:ChosenFile = $File
-                $script:Phase = 'approveFile'
-                $Details.AppendText([Environment]::NewLine + '已选  ' + $File)
-                $Details.SelectionStart = $Details.TextLength
-                $Details.ScrollToCaret()
-                $Hint.Text = '请核对所选文件与上方工作区。允许后将再次核权，核对内容并交付一次。'
-                $Allow.Text = '仅允许本次交件'
+                $script:Phase = 'checkFile'
+                $Allow.Enabled = $false
+                Send-UiReply @{event='selected';file=$File}
             } catch { $Window.Close() }
             finally { $Picker.Dispose() }
         }
@@ -259,11 +263,19 @@ $End.Add_Click({
     $Window.Close()
 })
 $script:Reading = $Reader.ReadLineAsync()
+$script:Revealed = $false
 $Timer = New-Object Windows.Forms.Timer
 $Timer.Interval = 80
 $Timer.Add_Tick({
     try {
         if (-not [SunMoonDesktop.Gate]::Unlocked()) { throw 'inactive session' }
+        if (-not $script:Revealed -and $Window.IsHandleCreated) {
+            if (-not [SunMoonDesktop.Gate]::IsWindowVisible($Window.Handle)) {
+                [SunMoonDesktop.Gate]::Reveal($Window.Handle)
+            }
+            $script:Revealed = [SunMoonDesktop.Gate]::IsWindowVisible($Window.Handle)
+            if (-not $script:Revealed) { throw 'confirmation window unavailable' }
+        }
         if ($script:Reading.IsCompleted) {
             $Line = $script:Reading.GetAwaiter().GetResult()
             if (-not $Line) { $Window.Close(); return }
@@ -271,6 +283,19 @@ $Timer.Add_Tick({
             if ($Message.op -eq 'select' -and $script:Phase -eq 'opening' -and [int]$Message.pid -gt 0) {
                 $script:TargetPid = [int]$Message.pid
                 Start-UiSelection
+            } elseif ($script:Phase -eq 'checkFile' -and $Message.op -eq 'outside') {
+                $script:ChosenFile = $null
+                $script:Phase = 'pick'
+                $Hint.Text = '文件不在 Link 允许的目录内，未读取。请选择已允许目录中的原件。'
+                $Allow.Enabled = $true
+            } elseif ($script:Phase -eq 'checkFile' -and $Message.op -eq 'confirm') {
+                $script:Phase = 'approveFile'
+                $Details.AppendText([Environment]::NewLine + '已选  ' + $script:ChosenFile)
+                $Details.SelectionStart = $Details.TextLength
+                $Details.ScrollToCaret()
+                $Hint.Text = '请核对所选文件与上方工作区。允许后将再次核权，核对内容并交付一次。'
+                $Allow.Text = '仅允许本次交件'
+                $Allow.Enabled = $true
             } elseif ($Message.op -eq 'check' -and $script:Phase -eq 'release' -and [SunMoonDesktop.Gate]::Foreground() -eq $Window.Handle) {
                 Send-UiReply @{ event='checked'; sequence=$Message.sequence }
             } elseif ($Message.op -eq 'check' -and $script:Phase -eq 'active' -and -not $script:Paused -and (Test-UiTarget)) {
@@ -310,6 +335,7 @@ $Timer.Add_Tick({
 })
 try {
     $Timer.Start()
+    $Window.Add_Shown({ [SunMoonDesktop.Gate]::Reveal($Window.Handle) })
     [void]$Window.ShowDialog()
 } finally {
     $Timer.Dispose()

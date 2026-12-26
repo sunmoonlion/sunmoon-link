@@ -114,6 +114,18 @@ describe("Link service scope", () => {
       challenge: status.challenge,
     });
   }
+  it("does not start a browser driver until local consent", async () => {
+    req.task.target = { mode: "browser", site: "https://parcel.test/ticket" };
+    req.task_digest = proof(req.task);
+    const launch = vi.fn(async () => {
+      throw new Error("declined");
+    });
+    vi.mocked(withLocalApproval).mockImplementationOnce((_, work) => work({ launch, bind: vi.fn(), check: vi.fn() }));
+    stream.request("ui/begin", req);
+    await vi.waitFor(() => expect(poll().status).toBe("stopped"));
+    expect(launch).toHaveBeenCalledTimes(1);
+    expect(useDriver).not.toHaveBeenCalled();
+  });
   it("binds each send to its original stream, consuming each permission once", async () => {
     expect(stream.request("ui/begin", req).status).toBe("active");
     await vi.waitFor(() => expect(poll().pending).toBe("fill"));

@@ -1,4 +1,5 @@
-import { type Call, type Fields } from "./uiChannel.js";
+import { object, type Call, type Fields } from "./uiChannel.js";
+import { inventory } from "./uiInventory.generated.js";
 import { browserView, desktopView, type Form, verifyView, type View } from "./uiReadback.js";
 import { bindTab, checkWindow, type LocalWindow, requireTarget } from "./uiTarget.js";
 
@@ -16,14 +17,86 @@ export interface LocalGuard {
   verified(input: Input, revision: string, value?: Readback): Promise<void>;
 }
 
-function browserReceipt(receipt: Fields, args: Fields) {
+function browserDelivery(receipt: Fields, count: number, click: boolean) {
+  const delivery = receipt.delivery;
+  const fields = ["delivery", "route", "effect", "evidence", "summary"];
+  if (click) fields.push("escalation", "hint", "next_call");
   requireTarget(
-    receipt.status === "ok" &&
-      !("dialog" in receipt) &&
-      receipt.tab_id === args.tab_id &&
-      receipt.target_id === args.target_id &&
-      receipt.frame === "main" &&
-      receipt.ref === args.ref,
+    Object.keys(receipt).every((name) => fields.includes(name)) &&
+      object(delivery) &&
+      Object.keys(delivery).every((name) => name === "mode" || name === "delivered_count") &&
+      delivery.mode === "background" &&
+      receipt.route === "trusted_input" &&
+      ((click && !("delivered_count" in delivery)) || delivery.delivered_count === count) &&
+      Array.isArray(receipt.evidence) &&
+      receipt.evidence.length > 0 &&
+      receipt.evidence.every(
+        (item) =>
+          object(item) &&
+          Object.keys(item).every((key) => key === "kind" || key === "detail") &&
+          item.kind === "value_readback" &&
+          typeof item.detail === "string" &&
+          !!item.detail.trim(),
+      ),
+  );
+  return receipt.evidence;
+}
+
+function browserTyped(receipt: Fields, key: string) {
+  const evidence = browserDelivery(receipt, key.length, false);
+  requireTarget(
+    receipt.effect === "confirmed" &&
+      evidence.every(
+        (item) => object(item) && item.kind === "value_readback" && item.detail === "the field contains the typed text",
+      ),
+  );
+}
+
+function browserClicked(receipt: Fields, target: Fields) {
+  browserDelivery(receipt, 1, true);
+  const next = receipt.next_call;
+  if ("next_call" in receipt) {
+    const expected: Fields = {
+      tab_id: target.tab_id,
+      target_id: target.target_id,
+      ...inventory.views.get_browser_state,
+    };
+    requireTarget(
+      object(next) &&
+        Object.keys(next).every((key) => key === "tool" || key === "arguments") &&
+        next.tool === "get_browser_state" &&
+        object(next.arguments) &&
+        Object.entries(next.arguments).every(
+          ([key, value]) => key === "session" || (Object.hasOwn(expected, key) && expected[key] === value),
+        ) &&
+        next.arguments.tab_id === target.tab_id &&
+        next.arguments.target_id === target.target_id,
+    );
+  }
+  if ("escalation" in receipt) {
+    const hint = receipt.escalation;
+    requireTarget(
+      receipt.effect === "unverifiable" &&
+        object(hint) &&
+        Object.keys(hint).every((key) => key === "reason" || key === "target") &&
+        hint.reason === "effect_unconfirmed" &&
+        hint.target === "page",
+    );
+  }
+  // Cua 0.76.8 often leaves a click unverifiable even after the page updates.
+  // Delivery is not a business result; the later snapshot still has to match.
+  requireTarget(receipt.effect === "confirmed" || receipt.effect === "unverifiable");
+}
+
+// An accessibility action must refer to exactly the approved window and
+// control whenever the driver echoes their identifiers.
+function desktopDelivery(receipt: Fields, target: Fields, typed?: number) {
+  const expected: Fields = { ...target, path: "ax", status: "ok", verified: true };
+  if (typed !== undefined) expected.characters = typed;
+  requireTarget(
+    receipt.path === "ax" &&
+      Object.entries(receipt).every(([key, value]) => Object.hasOwn(expected, key) && expected[key] === value) &&
+      (typed === undefined || (receipt.characters === typed && receipt.verified === true)),
   );
 }
 
@@ -31,29 +104,21 @@ async function fill(call: Call, browser: boolean, view: View, key: string) {
   const { args } = view.input;
   if (browser) {
     const result = await call("browser_type", { ...args, text: key, replace: false });
-    browserReceipt(result, args);
-    requireTarget(
-      result.replace === false &&
-        result.enter_pressed === false &&
-        result.mode === "insert_text" &&
-        result.requested_chars === key.length &&
-        result.delivered_chars === key.length,
-    );
+    browserTyped(result, key);
   } else {
     const result = await call("type_text", { ...args, text: key });
-    requireTarget(result.path === "ax" && result.characters === key.length && result.verified === true);
+    desktopDelivery(result, args, key.length);
   }
 }
 
 async function submit(call: Call, browser: boolean, view: View) {
   if (browser) {
     const result = await call("browser_click", view.submit.args);
-    browserReceipt(result, view.submit.args);
-    requireTarget(result.route === "trusted" && result.delivery_mode === "background");
+    browserClicked(result, view.submit.args);
   } else {
     const result = await call("click", view.submit.args);
     // An accepted UIA Invoke alone does not establish a business result.
-    requireTarget(result.path === "ax");
+    desktopDelivery(result, view.submit.args);
   }
 }
 

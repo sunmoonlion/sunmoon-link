@@ -14,11 +14,12 @@ export const uiMethods: readonly string[] = Object.values(inventory.actions);
 async function execute(control: UiControl, pair: Pair, version: string) {
   const task = control.request.task;
   const { target, key, form, account } = task;
-  const outcome = await useDriver(pair.config, version, control.signal, target.mode, async (call) =>
-    withLocalApproval(control, async (host) => {
+  const outcome = await withLocalApproval(control, async (host) => {
+    if (target.mode === "browser") await host.launch();
+    control.check();
+    return useDriver(pair.config, version, control.signal, target.mode, async (call) => {
       let surface: Surface;
       if (target.mode === "browser") {
-        await host.launch();
         await control.ready("launch");
         control.record("launch_sent", inventory.prepare);
         const preparedPid = await prepareBrowser(call);
@@ -48,8 +49,8 @@ async function execute(control: UiControl, pair: Pair, version: string) {
         { ...form, account },
         key,
       );
-    }),
-  );
+    });
+  });
   if (outcome.status !== "completed") {
     control.stop(
       outcome.status === "missing" || outcome.status === "unsupported" || outcome.status === "busy"

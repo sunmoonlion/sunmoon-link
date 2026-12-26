@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { inventory } from "../src/uiInventory.generated.js";
-import { handshake } from "../src/uiInventory.js";
+import os from "node:os";
+import { driverProfile, handshake } from "../src/uiInventory.js";
 
 const reply = (id: number, result: object) => JSON.stringify({ jsonrpc: "2.0", id, result });
 const hello = {
@@ -136,4 +137,12 @@ describe("paired UI inventory", async () => {
       expect(selected).toEqual([tools[0].name]);
     }
   });
+});
+
+it("isolates driver state and limits the OS profile to browser preparation", () => {
+  for (const purpose of ["inspect", "desktop", "browser"] as const) {
+    const { USERPROFILE, ...privatePaths } = driverProfile("temporary", purpose);
+    expect(USERPROFILE).toBe(purpose === "browser" ? os.userInfo().homedir : "temporary");
+    expect(new Set(Object.values(privatePaths))).toEqual(new Set(["temporary"]));
+  }
 });

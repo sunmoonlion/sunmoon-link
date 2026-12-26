@@ -23,11 +23,18 @@ export class LocalFiles {
   private readonly platform: NodeJS.Platform;
   constructor(private readonly opts: LocalFilesOptions) { this.platform = opts.platform ?? process.platform; }
   async close(): Promise<void> { await this.opts.files?.close(); }
-  async read(kind: "dir" | "meta" | "file", target: string, offset = 0, length = LOCAL_MAX_READ, version?: string): Promise<any> {
+  hasRoots(): boolean {
+    return this.opts.roots().some(root => canonicalPath(root, this.platform) !== null);
+  }
+  permittedPath(target: string): string | null {
     const normalized = canonicalPath(target, this.platform);
-    if (!normalized || !isUnderAny(target, this.opts.roots(), this.platform)
-      || isUnderAny(target, [this.opts.configDir, this.opts.codexHome], this.platform)
-      || normalized.split(this.platform === "win32" ? "\\" : "/").some(bit => bit === "auth.json" || bit === ".sandbox-secrets")) throw new LocalError(403, "outside_whitelist");
+    return normalized && isUnderAny(target, this.opts.roots(), this.platform)
+      && !isUnderAny(target, [this.opts.configDir, this.opts.codexHome], this.platform)
+      && !normalized.split(this.platform === "win32" ? "\\" : "/").some(bit => bit === "auth.json" || bit === ".sandbox-secrets") ? normalized : null;
+  }
+  async read(kind: "dir" | "meta" | "file", target: string, offset = 0, length = LOCAL_MAX_READ, version?: string): Promise<any> {
+    const normalized = this.permittedPath(target);
+    if (!normalized) throw new LocalError(403, "outside_whitelist");
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 1 || length > LOCAL_MAX_READ) throw new LocalError(400, "invalid_params");
     if ((offset > 0 || version !== undefined) && !validVersion(version)) throw new LocalError(400, "invalid_params");
     try {

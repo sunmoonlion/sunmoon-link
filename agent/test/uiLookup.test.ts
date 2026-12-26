@@ -112,8 +112,12 @@ function harness(
         refs: [
           { ...row(1, "textbox", form.textbox, ["type"]), value: typed ? key : "" },
           row(2, "button", form.button, ["click"]),
+          { ...row(90, "generic", "", ["type"]), visibility: "unknown" },
         ],
-        content_refs: text.map((t, i) => row(i + 3, "statictext", t)),
+        content_refs: [
+          ...text.map((t, i) => row(i + 3, "statictext", t)),
+          { ...row(91, "generic", ""), visibility: "no_layout" },
+        ],
       };
     }
     const win = { pid: window.pid, window_id: window.window_id };
@@ -159,24 +163,27 @@ function harness(
     if (name === "click" || name === "type_text") {
       expect(args.element_token).toBe("s0000000" + step);
       expect(args.ui_tree_revision).toBe(snapshot + 20);
-      return { path: "ax", verified: isType, characters: key.length };
+      return isType ? { path: "ax", verified: true, characters: key.length } : { path: "ax" };
     }
     expect(args.ref).toBe("p" + step);
-    return {
-      status: "ok",
-      ...tab,
-      ref: args.ref,
-      frame: "main",
-      ...(isType
-        ? {
-            mode: "insert_text",
-            requested_chars: key.length,
-            delivered_chars: key.length,
-            replace: false,
-            enter_pressed: false,
-          }
-        : { route: "trusted", delivery_mode: "background" }),
-    };
+    return isType
+      ? {
+          effect: "confirmed",
+          route: "trusted_input",
+          delivery: { mode: "background", delivered_count: key.length },
+          evidence: [{ kind: "value_readback", detail: "the field contains the typed text" }],
+          summary: "typed " + key.length + " char(s)",
+        }
+      : {
+          effect: "unverifiable",
+          route: "trusted_input",
+          delivery: { mode: "background" },
+          evidence: [{ kind: "value_readback", detail: "bounded semantic target state remained unchanged" }],
+          escalation: { reason: "effect_unconfirmed", target: "page" },
+          hint: "Read the page again with get_browser_state",
+          next_call: { tool: "get_browser_state", arguments: { ...tab } },
+          summary: "clicked; application effect is unverifiable",
+        };
   }
   const call: Call = async (name, args) => {
     const value = reply(name, args);
@@ -247,6 +254,72 @@ describe("local form evidence", () => {
       expect(h.sent).toEqual(mode === app ? ["type_text", "click"] : ["browser_type", "browser_click"]);
       expect(h.events).toEqual(["send fill", "verified fill", "send query", "verified query 2026-05-04"]);
     });
+
+    if (mode === fresh) {
+      it("refuses a browser receipt that still uses the pre-0.76.8 action fields", async () => {
+        const typed = harness((data, _, op) => {
+          if (op === "browser_type") {
+            for (const name of Object.keys(data)) delete data[name];
+            Object.assign(data, {
+              status: "ok",
+              ...tab,
+              ref: "p1:1",
+              frame: "main",
+              mode: "insert_text",
+              requested_chars: key.length,
+              delivered_chars: key.length,
+              replace: false,
+              enter_pressed: false,
+            });
+          }
+        });
+        await expect(typed.run(fresh)).rejects.toThrow();
+        expect(typed.sent).toEqual(["browser_type"]);
+        expect(typed.events.join("|")).not.toContain("verified fill");
+        const clicked = harness((data, _, op) => {
+          if (op === "browser_click") {
+            for (const name of Object.keys(data)) delete data[name];
+            Object.assign(data, {
+              status: "ok",
+              ...tab,
+              ref: "p3:2",
+              frame: "main",
+              route: "trusted",
+              delivery_mode: "background",
+            });
+          }
+        });
+        await expect(clicked.run(fresh)).rejects.toThrow();
+        expect(clicked.sent).toEqual(["browser_type", "browser_click"]);
+        expect(clicked.events.join("|")).not.toContain("verified query");
+      });
+
+      it("refuses a browser type that did not confirm the field, and a click that was not delivered", async () => {
+        for (const patch of [
+          (data: Fields, op: string) => {
+            if (op === "browser_type") data.effect = "unverifiable";
+          },
+          (data: Fields, op: string) => {
+            if (op === "browser_type" && data.delivery && typeof data.delivery === "object")
+              (data.delivery as Fields).delivered_count = 1;
+          },
+          (data: Fields, op: string) => {
+            if (op === "browser_click") data.effect = "refused";
+          },
+          (data: Fields, op: string) => {
+            if (op === "browser_click") data.route = "dom";
+          },
+          (data: Fields, op: string) => {
+            if (op === "browser_click" && data.delivery && typeof data.delivery === "object")
+              (data.delivery as Fields).mode = "foreground";
+          },
+        ]) {
+          const h = harness((data, _, op) => patch(data, op));
+          await expect(h.run(fresh)).rejects.toThrow();
+          expect(h.events.join("|")).not.toContain("verified query");
+        }
+      });
+    }
 
     it("stops before the next " + mode.mode + " input on local takeover", async () => {
       const h = harness();
@@ -340,6 +413,117 @@ describe("local form evidence", () => {
       });
       await expect(h.run(app)).rejects.toThrow();
       expect(h.sent).toHaveLength(0);
+    }
+  });
+});
+
+describe("unexpected controls and inconsistent action receipts", () => {
+  it.each([
+    ["dialog", "登录"],
+    ["alertdialog", "确认提交"],
+    ["generic", "验证码"],
+    ["link", "确认付款"],
+    ["iframe", ""],
+    ["checkbox", "普通确认"],
+  ])("stops before typing or clicking when %s appears", async (role, name) => {
+    for (const phase of [1, 3]) {
+      const h = harness((data, n) => {
+        if (n === phase && data.refs)
+          data.refs.push({
+            ...data.refs[2],
+            ref: data.snapshot.id + ":95",
+            name,
+            role,
+            visibility: "in_viewport",
+          });
+      });
+      await expect(h.run(fresh)).rejects.toThrow();
+      expect(h.sent).toEqual(phase === 1 ? [] : ["browser_type"]);
+    }
+  });
+
+  it("rejects an interactive or malformed content reference and sensitive page title", async () => {
+    for (const patch of [
+      (row: Fields) => Object.assign(row, { role: "rootwebarea", actions: ["click"] }),
+      (row: Fields) => Object.assign(row, { role: ["generic"] }),
+      (row: Fields) => Object.assign(row, { value: "确 认 提 交" }),
+    ]) {
+      const h = harness((data) => {
+        if (data.content_refs) patch(data.content_refs.at(-1));
+      });
+      await expect(h.run(fresh)).rejects.toThrow();
+      expect(h.sent).toHaveLength(0);
+    }
+    const h = harness((data) => {
+      if (data.page) data.page.title = "Sign in";
+    });
+    await expect(h.run(fresh)).rejects.toThrow();
+    expect(h.sent).toHaveLength(0);
+  });
+  it("does not drop a value behind an empty accessible name", async () => {
+    const h = harness((data, n) => {
+      if (n === 3 && data.content_refs) data.content_refs.at(-1).value = "请输入密码";
+    });
+    await expect(h.run(fresh)).rejects.toThrow();
+    expect(h.sent).toEqual(["browser_type"]);
+  });
+
+  it.each([
+    ["Pane", "请先登录"],
+    ["CheckBox", "确认付款"],
+    ["Dialog", "确认提交"],
+  ])("stops at extra desktop %s", async (role, label) => {
+    const h = harness((data, n) => {
+      if (n !== 3 || !data.elements) return;
+      data.elements.push({
+        ...data.elements[1],
+        role,
+        label,
+        element_index: 3,
+        element_token: data.snapshot_id + ":3",
+      });
+      data.element_count = data.total_element_count = data.returned_element_count = 3;
+    });
+    await expect(h.run(app)).rejects.toThrow();
+    expect(h.sent).toEqual(["type_text"]);
+  });
+
+  it("stops at a failed or misdirected desktop receipt without repeating input", async () => {
+    for (const step of ["type_text", "click"]) {
+      for (const patch of [{ status: "failed" }, { window_id: 999 }, { verified: false }, { element_token: "other" }]) {
+        const h = harness((data, _, op) => {
+          if (op === step) Object.assign(data, patch);
+        });
+        await expect(h.run(app)).rejects.toThrow();
+        expect(h.sent).toEqual(step === "click" ? ["type_text", "click"] : ["type_text"]);
+        expect(h.events.join("|")).not.toContain("verified query");
+      }
+    }
+  });
+
+  it("never follows a contradictory receipt even if the next view would match", async () => {
+    for (const [step, patch] of [
+      ["browser_type", { tab_id: "changed", target_id: "changed" }],
+      ["browser_type", { enter_pressed: true }],
+      ["browser_type", { status: "failed" }],
+      [
+        "browser_type",
+        { evidence: [{ kind: "value_readback", detail: "the field contains the typed text", status: "failed" }] },
+      ],
+      ["browser_click", { evidence: [{ kind: "failed", detail: "blocked" }] }],
+      ["browser_click", { status: "failed" }],
+      ["browser_click", { next_call: { tool: "get_browser_state", arguments: { ...tab, include_screenshot: true } } }],
+      ["browser_click", { next_call: { tool: "get_browser_state", arguments: { ...tab, window_id: 999 } } }],
+      ["browser_click", { delivery: { mode: "background", delivered_count: 0 } }],
+      ["browser_click", { next_call: { tool: "get_browser_state", arguments: { ...tab, tab_id: "other" } } }],
+      ["browser_click", { escalation: { reason: "permission_denied", target: "page" } }],
+    ] as const) {
+      const h = harness((data, _, op) => {
+        if (op === step) Object.assign(data, patch);
+      });
+      await expect(h.run(fresh)).rejects.toThrow();
+      expect(h.sent).toEqual(step === "browser_type" ? ["browser_type"] : ["browser_type", "browser_click"]);
+      expect(h.events.join("|")).not.toContain("verified query");
     }
   });
 });

@@ -117,8 +117,32 @@ export async function handshake(exchange: Exchange, version: string) {
   );
 }
 
+// Edge publishes DevTools only when USERPROFILE is the real Windows profile.
+// os.homedir() follows a remapped USERPROFILE, so read the OS profile instead.
+function windowsUserProfile() {
+  const profile = os.userInfo().homedir;
+  if (!profile || !path.isAbsolute(profile)) throw new Error("Windows profile unavailable");
+  return profile;
+}
+
+type Purpose = "inspect" | "browser" | "desktop";
+
+// Only an approved browser launch needs the OS profile for Edge discovery.
+// Browser data, driver state and temporary files must stay in this run.
+export function driverProfile(directory: string, purpose: Purpose) {
+  return {
+    USERPROFILE: purpose === "browser" ? windowsUserProfile() : directory,
+    HOME: directory,
+    LOCALAPPDATA: directory,
+    APPDATA: directory,
+    TEMP: directory,
+    TMP: directory,
+  };
+}
+
 async function localProcess<T>(
   directory: string,
+  purpose: Purpose,
   version: string,
   signal: AbortSignal,
   use: (tools: string[], exchange: Exchange) => Promise<T>,
@@ -131,11 +155,7 @@ async function localProcess<T>(
     env: {
       SystemRoot: system,
       PATH: path.join(system, "System32"),
-      TEMP: directory,
-      TMP: directory,
-      USERPROFILE: directory,
-      LOCALAPPDATA: directory,
-      APPDATA: directory,
+      ...driverProfile(directory, purpose),
       DO_NOT_TRACK: "1",
       CUA_DRIVER_RS_TELEMETRY_ENABLED: "false",
     },
@@ -167,6 +187,7 @@ let occupied = false;
 type DriverFailure = { status: "unsupported" | "busy" | "unverified" | "missing" | "unavailable" };
 async function verifiedDriver<T>(
   config: string,
+  purpose: Purpose,
   version: string,
   signal: AbortSignal,
   use: (tools: string[], exchange: Exchange) => Promise<T>,
@@ -180,7 +201,7 @@ async function verifiedDriver<T>(
   try {
     directory = await fs.mkdtemp(path.join(config, "ui-run-"));
     if (!(await stage(directory, signal))) return { status: "unverified" };
-    return await localProcess(directory, version, signal, use);
+    return await localProcess(directory, purpose, version, signal, use);
   } catch (err) {
     return { status: (err as NodeJS.ErrnoException).code === "ENOENT" ? "missing" : "unavailable" };
   } finally {
@@ -194,7 +215,7 @@ async function verifiedDriver<T>(
 
 export function inspectDriver(config: string, version: string, signal: AbortSignal) {
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(12_000)]);
-  return verifiedDriver(config, version, deadline, async (tools) => ({
+  return verifiedDriver(config, "inspect", version, deadline, async (tools) => ({
     status: "inspected",
     readback: inventory.readback,
     transfer: inventory.transfer,
@@ -213,7 +234,7 @@ export function useDriver<T>(
   mode: "browser" | "desktop",
   use: (call: Call) => Promise<T>,
 ) {
-  return verifiedDriver(config, version, signal, async (tools, exchange) => {
+  return verifiedDriver(config, mode, version, signal, async (tools, exchange) => {
     const selected = inventory.required[mode];
     if (!selected.every((name) => tools.includes(name))) throw new Error("Missing local operation");
     return { status: "completed" as const, value: await windowSession(exchange, selected, use) };

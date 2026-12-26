@@ -83,6 +83,8 @@ export class UiOriginal {
         proof(state) === raw.receipt_digest &&
         proof(state.value) === proof(file),
     );
+    // A known empty scope must not spend the one-time local claim.
+    check(this.files.hasRoots());
     const transfer_digest = proof(raw);
     journal.original("requested", transfer_digest);
     this.limit = performance.now() + (expires * 1000 - now);
@@ -91,14 +93,29 @@ export class UiOriginal {
     }, 150);
     try {
       this.dialog = openDialog(this);
-      const { file: selected } = await this.dialog.ask("picked", prompt(raw));
+      // Check the locally chosen path before displaying the final consent.
+      // Only the path policy runs here. No metadata or content read yet.
+      let message: object = prompt(raw);
+      let selected: string;
+      for (;;) {
+        const { file: choice } = await this.dialog.ask("selected", message);
+        this.check();
+        check(
+          typeof choice === "string" &&
+            path.isAbsolute(choice) &&
+            path.normalize(choice) === choice &&
+            path.basename(choice) === file.name,
+        );
+        if (this.files.permittedPath(choice)) {
+          selected = choice;
+          break;
+        }
+        check(this.files.hasRoots());
+        message = { op: "outside" };
+      }
+      const confirmation = await this.dialog.ask("picked", { op: "confirm" });
       this.check();
-      check(
-        typeof selected === "string" &&
-          path.isAbsolute(selected) &&
-          path.normalize(selected) === selected &&
-          path.basename(selected) === file.name,
-      );
+      check(confirmation.file === selected && this.files.permittedPath(selected));
       journal.original("approved", transfer_digest);
       const ticket = { transfer_digest, challenge: randomUUID() };
       this.selection = { file: selected, ticket, pick: raw };

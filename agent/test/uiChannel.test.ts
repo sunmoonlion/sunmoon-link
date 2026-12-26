@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { inventory } from "../src/uiInventory.generated.js";
 import { type Call, type Fields, windowSession } from "../src/uiChannel.js";
 
-function fixture(patch: Fields = {}) {
+function fixture(patch: Fields = {}, result: Fields = { windows: [] }) {
   const calls: string[] = [];
   let current = "";
   async function exchange(raw: object) {
@@ -27,7 +27,7 @@ function fixture(patch: Fields = {}) {
           }
         : name === "end_session"
           ? { active: false, session }
-          : { windows: [] };
+          : result;
     return JSON.stringify({ jsonrpc: "2.0", id: frame.id, result: { content: [], structuredContent } });
   }
   return { calls, exchange };
@@ -36,6 +36,13 @@ const tools = Object.keys(inventory.tools);
 const win = { pid: 19, window_id: 21 };
 
 describe("window session", () => {
+  it("rejects a changed session in either the result or a suggested read", async () => {
+    for (const result of [{ session: "different" }, { next_call: { arguments: { session: "different" } } }]) {
+      const { exchange, calls } = fixture({}, result);
+      await expect(windowSession(exchange, tools, (call) => call("list_windows", { pid: win.pid }))).rejects.toThrow();
+      expect(calls).toEqual(["start_session", "list_windows", "end_session"]);
+    }
+  });
   it("shares a fresh private handle only for this reviewed transaction", async () => {
     const { exchange, calls } = fixture();
     let stale!: Call;

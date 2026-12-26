@@ -24,20 +24,31 @@ function distinct(rows: Fields[], key: string) {
 
 function checkText(value: unknown): string {
   requireTarget(
-    typeof value === "string" && value.length <= 256 && !/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(value),
+    typeof value === "string" &&
+      value.length <= 256 &&
+      !/[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/.test(value),
   );
   return value;
 }
 
-function view(revision: string, text: string[], input: Control & { value: string }, submit: Control): View {
-  const values = [...text, input.label, submit.label];
+function screen(values: string[]) {
   requireTarget(
     !values.some((s) =>
-      /验证码|登录|口令|付款|转账|支付|密码|确认提交|captcha|password|sign[- ]?in|log[- ]?in|verify code|payment/i.test(
-        s,
+      /验证码|登录|登陆|口令|付款|转账|支付|密码|确认提交|确认购买|captcha|password|sign-?in|log-?in|verifycode|verificationcode|payment|confirmsubmission|confirmpurchase/i.test(
+        s.normalize("NFKC").replace(/\s+/g, ""),
       ),
     ),
   );
+}
+
+function description(row: Fields, field: "name" | "label") {
+  const name = checkText(row[field] ?? "");
+  const value = checkText(row.value ?? "");
+  screen([name, value, checkText(row[field === "name" ? "label" : "name"] ?? "")]);
+  return name || value;
+}
+
+function view(revision: string, text: string[], input: Control & { value: string }, submit: Control): View {
   return { revision, text, input, submit };
 }
 
@@ -62,14 +73,15 @@ export async function browserView(call: Call, tab: Tab, site: string): Promise<V
       snapshot.omitted.unprovable_frame === 0 &&
       snapshot.omitted.budget === 0,
   );
+  screen([checkText(page.title ?? "")]);
   const controls = rows(state.refs),
     content = rows(state.content_refs);
   const all = [...controls, ...content];
   distinct(all, "ref");
   for (const row of all) {
     requireTarget(
-      row.frame === "main" &&
-        row.visibility === "in_viewport" &&
+      typeof row.role === "string" &&
+        row.frame === "main" &&
         object(row.states) &&
         !row.states.disabled &&
         !row.states.readonly &&
@@ -81,18 +93,54 @@ export async function browserView(call: Call, tab: Tab, site: string): Promise<V
         Array.isArray(row.actions),
     );
   }
-  requireTarget(controls.length === 2);
+  // Cua 0.76.8 can also list a nameless layout node with a synthetic type action.
+  // A new interactive target, even one outside the viewport, changes the approved form.
+  for (const row of controls) {
+    if (row.role === "textbox" || row.role === "button") continue;
+    requireTarget(
+      row.role === "generic" &&
+        !description(row, "name") &&
+        !row.label &&
+        (row.visibility === "unknown" || row.visibility === "no_layout") &&
+        Array.isArray(row.actions) &&
+        row.actions.length === 1 &&
+        row.actions[0] === "type",
+    );
+  }
   function control(role: string, action: string) {
     const row = one(controls.filter((c) => c.role === role));
-    requireTarget(Array.isArray(row.actions) && row.actions.includes(action));
+    requireTarget(row.visibility === "in_viewport" && Array.isArray(row.actions) && row.actions.includes(action));
+    description(row, "name");
     return { label: checkText(row.name), args: { ...tab, ref: row.ref }, value: checkText(row.value ?? "") };
   }
-  const text = content
-    .filter((row) => row.role !== "rootwebarea")
-    .map((row) => {
-      requireTarget(!["dialog", "alertdialog", "alert", "iframe", "textbox", "button"].includes(String(row.role)));
-      return checkText(row.name ?? row.value ?? "");
-    });
+  const text = content.flatMap((row) => {
+    const value = description(row, "name");
+    requireTarget(Array.isArray(row.actions) && !row.actions.length);
+    if (row.role === "rootwebarea") return [];
+    requireTarget(
+      typeof row.role === "string" &&
+        [
+          "generic",
+          "statictext",
+          "text",
+          "heading",
+          "paragraph",
+          "labeltext",
+          "label",
+          "main",
+          "section",
+          "group",
+          "none",
+          "inlinetextbox",
+        ].includes(row.role),
+    );
+    if (!value) {
+      requireTarget(!row.label);
+      return [];
+    }
+    requireTarget(row.visibility === "in_viewport");
+    return [value];
+  });
   return view(snapshot.id, text, control("textbox", "type"), control("button", "click"));
 }
 
@@ -111,6 +159,7 @@ export async function desktopView(call: Call, target: LocalWindow): Promise<View
       Number.isSafeInteger(ui_tree_revision) &&
       ui_tree_revision > 0,
   );
+  screen([checkText(state.title ?? ""), checkText(target.title)]);
   const elements = rows(state.elements);
   requireTarget(
     state.element_count === elements.length &&
@@ -119,13 +168,15 @@ export async function desktopView(call: Call, target: LocalWindow): Promise<View
   );
   distinct(elements, "element_token");
   for (const row of elements) {
+    if (row.role !== "Text") description(row, "label");
+    else requireTarget(Array.isArray(row.actions) && !row.actions.length);
     requireTarget(
       typeof row.element_index === "number" &&
         Number.isSafeInteger(row.element_index) &&
         row.element_token === snapshot_id + ":" + row.element_index &&
         !row.is_password &&
         !row.in_web_content &&
-        !["Dialog", "Menu", "Document", "Hyperlink", "ComboBox"].includes(String(row.role)),
+        (row.role === "Edit" || row.role === "Button" || row.role === "Text"),
     );
   }
   function control(role: string, action: string) {
@@ -147,9 +198,18 @@ export async function desktopView(call: Call, target: LocalWindow): Promise<View
       args: { ...win, ui_tree_revision, element_token: row.element_token },
     };
   }
-  const labels = rows(state.observations).filter((row) => row.role !== "Window");
-  requireTarget(labels.every((e) => !e.is_password && !e.element_token && e.role !== "Edit" && e.role !== "Button"));
-  const text = [...labels, ...elements.filter((e) => e.role === "Text")].map((e) => checkText(e.label ?? e.value));
+  const labels = rows(state.observations).flatMap((row) => {
+    const value = description(row, "label");
+    requireTarget(!row.actions || (Array.isArray(row.actions) && !row.actions.length));
+    requireTarget(!row.is_password && !row.element_token && !row.in_web_content);
+    if (row.role === "Window") {
+      requireTarget(!value || value === target.title);
+      return [];
+    }
+    requireTarget(row.role === "Text");
+    return [value];
+  });
+  const text = [...labels, ...elements.filter((e) => e.role === "Text").map((e) => description(e, "label"))];
   return view(snapshot_id, text, control("Edit", "set_value"), control("Button", "invoke"));
 }
 

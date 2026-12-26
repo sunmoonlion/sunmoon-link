@@ -113,7 +113,15 @@ export async function windowSession<T>(
       throw new Error("Window isolation unavailable");
     return await use(async (tool, args) => {
       if (tool === "start_session" || tool === "end_session") throw new Error("Lifecycle reserved");
-      return invoke(tool, args);
+      const content = await invoke(tool, args);
+      const next = object(content.next_call) ? content.next_call.arguments : undefined;
+      if (
+        ("session" in content && content.session !== session) ||
+        (object(next) && "session" in next && next.session !== session)
+      ) {
+        throw new Error("Unverified local session");
+      }
+      return content;
     });
   } finally {
     try {
