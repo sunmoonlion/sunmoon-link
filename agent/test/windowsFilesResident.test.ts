@@ -1,8 +1,10 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
+import { LocalFiles } from "../src/localFiles.js";
+import * as logging from "../src/log.js";
 import { WindowsFiles, type ResidentFallback, type WindowsFilesTiming } from "../src/windowsRuntime.js";
 
 // opus-qwen 第 19 条：每个文件操作新起一个沙箱辅助进程，提权模式每次约 1 秒（luna 11-08 实测）。
@@ -56,6 +58,25 @@ afterEach(async () => {
 });
 
 describe("WindowsFiles resident helper", () => {
+  it("distinguishes a failed helper launch from a denied path without exposing the path or replaying the read", async () => {
+    const { f, spawned, fallback } = await files(["startup"]);
+    const local = new LocalFiles({
+      platform: "win32", roots: () => ["C:\\sample"], files: f,
+      configDir: "C:\\agent", codexHome: "C:\\home",
+    });
+    const log = vi.spyOn(logging, "log").mockImplementation(() => {});
+    try {
+      await expect(local.read("meta", "C:\\other\\private.csv")).rejects.toMatchObject({ status: 403, code: "outside_whitelist" });
+      expect(spawned).toHaveLength(0);
+      await expect(local.read("meta", "C:\\sample\\private.csv")).rejects.toMatchObject({ status: 503, code: "local_failed" });
+      expect(log.mock.calls).toEqual([["warn", "Windows file helper unavailable", { operation: "meta" }]]);
+      expect(spawned).toHaveLength(1);
+      expect(fallback.residentUnavailable).toBe(false);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it("serves consecutive calls from one helper, answers matched by id", async () => {
     const { f, spawned } = await files(["echo"]);
     const a = await f.call("fs/getMetadata", { path: "file:///C:/a" });

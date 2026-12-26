@@ -4,9 +4,11 @@
 //   eof-only  hold every line until stdin ends, then answer (the 11-01 symptom)
 //   stall     answer the ping, never anything else
 //   crash     answer the ping, exit on the next request
+//   startup   fail before the readiness ping
 import readline from "node:readline";
 
 const mode = process.argv[2];
+if (mode === "startup") process.exit(1);
 const answer = (f) => process.stdout.write(JSON.stringify({ id: f.id, result: { method: f.method, pid: process.pid, params: f.params } }) + "\n");
 const held = [];
 const lines = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });

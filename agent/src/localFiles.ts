@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { canonicalPath, isUnderAny } from "./pathuri.js";
+import { log } from "./log.js";
 import type { ServiceFiles } from "./service.js";
 
 export const LOCAL_MAX_READ = 1024 * 1024;
@@ -39,7 +40,7 @@ export class LocalFiles {
     if ((offset > 0 || version !== undefined) && !validVersion(version)) throw new LocalError(400, "invalid_params");
     try {
       if (this.platform === "win32") {
-        if (!this.opts.files) throw new LocalError(403, "outside_whitelist");
+        if (!this.opts.files) throw new Error("Windows file helper missing");
         const methods = { dir: "service/readDirectory", meta: "service/getMetadata", file: "local/readFile" };
         const response = await this.opts.files.call(methods[kind], { path: pathToFileURL(target).href, ...(kind === "file" ? { offset, length, version } : {}) });
         if (response.error) {
@@ -79,7 +80,14 @@ export class LocalFiles {
     } catch (error) {
       if (error instanceof FileChanged) throw new LocalError(409, "file_changed");
       if (error instanceof LocalError) throw error;
-      throw new LocalError(["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "") ? 404 : 403, ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "") ? "not_found" : "outside_whitelist");
+      // The helper did not return a file decision. Never expose its stderr or
+      // suggest expanding the user's roots on a launch or transport failure.
+      if (this.platform === "win32") {
+        log("warn", "Windows file helper unavailable", { operation: kind });
+        throw new LocalError(503, "local_failed");
+      }
+      if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) throw new LocalError(404, "not_found");
+      throw new LocalError(403, "outside_whitelist");
     }
   }
   private inspect(target: string): void {

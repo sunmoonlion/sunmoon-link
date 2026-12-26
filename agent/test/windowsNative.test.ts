@@ -7,9 +7,10 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { beforeAll, afterAll, describe, it, expect } from "vitest";
 import { locateCodex } from "../src/paths.js";
+import { LocalFiles } from "../src/localFiles.js";
 import { freeLoopbackPort, waitForPort } from "../src/execServer.js";
 import { WindowsBridge } from "../src/windowsBridge.js";
-import { type WindowsHelper, locateWindowsHelper, killWindowsTree, pinWindowsDirectories, runSandboxProbe, windowsEnvironment, windowsHelperArgs } from "../src/windowsRuntime.js";
+import { type WindowsHelper, WindowsFiles, locateWindowsHelper, killWindowsTree, pinWindowsDirectories, runSandboxProbe, windowsEnvironment, windowsHelperArgs } from "../src/windowsRuntime.js";
 import { windowsDecision } from "../src/windowsPolicy.js";
 
 const uri = (p: string) => pathToFileURL(p).href;
@@ -38,6 +39,22 @@ describe.skipIf(process.platform !== "win32")("native Windows adversarial admiss
   it("detects a genuinely usable unelevated inner sandbox in a fresh home", async () => {
     expect(await runSandboxProbe(url, home, root, "unelevated")).toBe(true);
     expect(fs.existsSync(path.join(home, "auth.json"))).toBe(false);
+  }, 30000);
+  it("reads metadata and a complete original through a cold read-only helper without adding write access", async () => {
+    const sample = path.join(root, "read-only.csv"), bytes = Buffer.alloc(141, 65);
+    fs.writeFileSync(sample, bytes, { flag: "wx" });
+    const worker = new WindowsFiles({ url: () => url, home, roots: [root], helper, mode: "unelevated", writable: false });
+    const files = new LocalFiles({ roots: () => [root], configDir: home, codexHome: home, files: worker });
+    try {
+      await expect(files.read("meta", sample)).resolves.toMatchObject({ type: "file", size: bytes.length });
+      await expect(files.read("file", sample, 0, bytes.length)).resolves.toMatchObject({ eof: true, size: bytes.length, content: bytes });
+      const forbidden = path.join(root, "read-only-write");
+      expect((await worker.call("fs/createDirectory", { path: uri(forbidden) })).error.code).toBe(-32001);
+      expect(fs.existsSync(forbidden)).toBe(false);
+    } finally {
+      await files.close();
+      fs.unlinkSync(sample);
+    }
   }, 30000);
   it.each(["unelevated", "elevated"] as const)("%s OS sandbox blocks ordinary Node writes after a directory swap", async mode => {
     const chosenHome = mode === "elevated" ? process.env.SUNMOON_TEST_ELEVATED_HOME! : home;
