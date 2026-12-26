@@ -93,25 +93,35 @@ export async function browserView(call: Call, tab: Tab, site: string): Promise<V
         Array.isArray(row.actions),
     );
   }
-  // Cua 0.76.8 can also list a nameless layout node with a synthetic type action.
-  // A new interactive target, even one outside the viewport, changes the approved form.
-  for (const row of controls) {
-    if (row.role === "textbox" || row.role === "button") continue;
-    requireTarget(
-      row.role === "generic" &&
-        !description(row, "name") &&
-        !row.label &&
-        (row.visibility === "unknown" || row.visibility === "no_layout") &&
-        Array.isArray(row.actions) &&
-        row.actions.length === 1 &&
-        row.actions[0] === "type",
-    );
-  }
   function control(role: string, action: string) {
     const row = one(controls.filter((c) => c.role === role));
     requireTarget(row.visibility === "in_viewport" && Array.isArray(row.actions) && row.actions.includes(action));
     description(row, "name");
     return { label: checkText(row.name), args: { ...tab, ref: row.ref }, value: checkText(row.value ?? "") };
+  }
+  const input = control("textbox", "type");
+  const submit = control("button", "click");
+  // Cua 0.76.8 reports a synthetic type action on layout nodes and, after
+  // typing, on a single text echo. Neither can supply a target or a result.
+  let echoed = false;
+  for (const row of controls) {
+    if (row.role === "textbox" || row.role === "button") continue;
+    const name = description(row, "name");
+    requireTarget(
+      (row.label ?? "") === "" &&
+        (row.value ?? "") === "" &&
+        Array.isArray(row.actions) &&
+        row.actions.length === 1 &&
+        row.actions[0] === "type",
+    );
+    if (row.role === "generic") {
+      requireTarget(!name && (row.visibility === "unknown" || row.visibility === "no_layout"));
+    } else {
+      requireTarget(
+        !echoed && row.role === "statictext" && row.visibility === "unknown" && !!name && name === input.value,
+      );
+      echoed = true;
+    }
   }
   const text = content.flatMap((row) => {
     const value = description(row, "name");
@@ -141,7 +151,7 @@ export async function browserView(call: Call, tab: Tab, site: string): Promise<V
     requireTarget(row.visibility === "in_viewport");
     return [value];
   });
-  return view(snapshot.id, text, control("textbox", "type"), control("button", "click"));
+  return view(snapshot.id, text, input, submit);
 }
 
 export async function desktopView(call: Call, target: LocalWindow): Promise<View> {

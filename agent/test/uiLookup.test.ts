@@ -417,6 +417,75 @@ describe("local form evidence", () => {
   });
 });
 
+describe("Cua 0.76.8 browser input readback", () => {
+  // Windows adds this reference alongside the original unnamed layout node
+  // after typing. It has no value or label and is never an input target.
+  function echo(data: any, change: Fields = {}) {
+    data.refs.push({
+      ...data.refs[2],
+      ref: data.snapshot.id + ":92",
+      role: "statictext",
+      name: key,
+      ...change,
+    });
+  }
+
+  it("reads the typed value and clicks only the freshly observed button", async () => {
+    for (const last of [2, 3, 4]) {
+      const h = harness((data, n) => {
+        if (data.refs && n >= 2 && n <= last) echo(data);
+      });
+      expect(await h.run(fresh)).toBe("2026-05-04");
+      expect(h.sent).toEqual(["browser_type", "browser_click"]);
+      expect(h.events).toEqual(["send fill", "verified fill", "send query", "verified query 2026-05-04"]);
+    }
+  });
+
+  it("requires the same independent result fields for a file listing", async () => {
+    const h = harness((data, n) => {
+      if (data.refs && n >= 2) echo(data);
+    }, metadata);
+    expect(await h.run(fresh, manifest)).toEqual(file);
+    expect(h.sent).toEqual(["browser_type", "browser_click"]);
+  });
+
+  it("rejects a premature, mismatched, visible, duplicated or actionable echo", async () => {
+    for (const phase of [1, 2, 3, 4]) {
+      for (const change of [
+        { name: "" },
+        { name: key + "X" },
+        { name: "密码" },
+        { label: key },
+        { value: key },
+        { visibility: "in_viewport" },
+        { visibility: "no_layout" },
+        { role: "link" },
+        { actions: [] },
+        { actions: ["click"] },
+        { actions: ["type", "click"] },
+        { frame: "other" },
+        { states: { protected: true } },
+        { states: { disabled: true } },
+        { duplicate: true },
+        { wrongInput: true },
+      ]) {
+        const h = harness((data, n) => {
+          if (!data.refs || n !== phase) return;
+          if ("duplicate" in change) {
+            echo(data);
+            echo(data, { ref: data.snapshot.id + ":93" });
+          } else if ("wrongInput" in change) {
+            data.refs[0].value = phase === 1 ? "" : "OTHER";
+            echo(data);
+          } else echo(data, change);
+        });
+        await expect(h.run(fresh)).rejects.toThrow();
+        expect(h.sent).toEqual(phase === 1 ? [] : phase === 4 ? ["browser_type", "browser_click"] : ["browser_type"]);
+      }
+    }
+  });
+});
+
 describe("unexpected controls and inconsistent action receipts", () => {
   it.each([
     ["dialog", "登录"],
