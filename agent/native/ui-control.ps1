@@ -298,8 +298,17 @@ $Timer.Add_Tick({
                 $Allow.Enabled = $true
             } elseif ($Message.op -eq 'check' -and $script:Phase -eq 'release' -and [SunMoonDesktop.Gate]::Foreground() -eq $Window.Handle) {
                 Send-UiReply @{ event='checked'; sequence=$Message.sequence }
-            } elseif ($Message.op -eq 'check' -and $script:Phase -eq 'active' -and -not $script:Paused -and (Test-UiTarget)) {
-                Send-UiReply @{ event='checked'; sequence=$Message.sequence }
+            } elseif ($script:Phase -eq 'active' -and -not $script:Paused -and (Test-UiTarget)) {
+                if ($Message.op -eq 'check') {
+                    Send-UiReply @{ event='checked'; sequence=$Message.sequence }
+                } elseif ($IsBrowser -and $Message.op -eq 'releaseBrowser') {
+                    $script:Phase = 'closingBrowser'
+                    $Pause.Enabled = $false
+                    $Take.Enabled = $false
+                    $Lead.Text = '正在关闭临时浏览器'
+                    $Hint.Text = '本次输入已结束。请等待原事项核对最终回执。'
+                    Send-UiReply @{ event='released'; sequence=$Message.sequence }
+                } else { throw 'unexpected window command' }
             } else { throw 'scope changed' }
             $script:Reading = $Reader.ReadLineAsync()
         }

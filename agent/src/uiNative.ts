@@ -34,6 +34,7 @@ export interface LocalApproval {
   launch(): Promise<void>;
   bind(pid?: number): Promise<LocalWindow>;
   check(): Promise<void>;
+  releaseBrowser(): Promise<void>;
 }
 
 // The child sees only display fields, never a token, remote command or
@@ -98,7 +99,7 @@ export function openDialog(control: Pick<UiControl, "check" | "signal" | "stop" 
   async function ask(event: string, data?: object): Promise<Fields> {
     control.check();
     check(!pending && !ending && child.exitCode === null);
-    const timer = event === "checked" ? setTimeout(failed, 1800) : undefined;
+    const timer = event === "checked" || event === "released" ? setTimeout(failed, 1800) : undefined;
     try {
       return await new Promise<Fields>((resolve, reject) => {
         pending = { event, resolve, reject };
@@ -164,6 +165,12 @@ export async function withLocalApproval<T>(control: UiControl, work: (host: Loca
       },
       async check() {
         const result = await ask("checked", { op: "check", sequence: ++sequence });
+        check(result.sequence === sequence);
+        control.check();
+      },
+      async releaseBrowser() {
+        check(browser && control.step === "verified");
+        const result = await ask("released", { op: "releaseBrowser", sequence: ++sequence });
         check(result.sequence === sequence);
         control.check();
       },

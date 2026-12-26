@@ -6,6 +6,8 @@ import { identity, proof, type Pair } from "../src/uiJournal.js";
 import { UiStream } from "../src/uiService.js";
 import { useDriver } from "../src/uiInventory.js";
 import { withLocalApproval } from "../src/uiNative.js";
+import * as lookup from "../src/uiLookup.js";
+import * as target from "../src/uiTarget.js";
 import { type LocalReceipt, type Begin } from "../src/uiTask.generated.js";
 
 vi.mock("../src/uiInventory.js", () => ({ useDriver: vi.fn() }));
@@ -34,6 +36,7 @@ describe("Link service scope", () => {
         launch: vi.fn(),
         bind: async () => userWindow,
         check: async () => {},
+        releaseBrowser: async () => { throw new Error("desktop must stay bound"); },
       }),
     );
     vi.mocked(useDriver).mockImplementation(async (_cfg, _v, _signal, _mode, work) => {
@@ -99,6 +102,7 @@ describe("Link service scope", () => {
   });
   afterEach(async () => {
     await stream.close();
+    vi.restoreAllMocks();
     vi.clearAllMocks();
     fs.rmSync(pair.config, { recursive: true, force: true });
   });
@@ -120,12 +124,72 @@ describe("Link service scope", () => {
     const launch = vi.fn(async () => {
       throw new Error("declined");
     });
-    vi.mocked(withLocalApproval).mockImplementationOnce((_, work) => work({ launch, bind: vi.fn(), check: vi.fn() }));
+    vi.mocked(withLocalApproval).mockImplementationOnce((_, work) =>
+      work({ launch, bind: vi.fn(), check: vi.fn(), releaseBrowser: vi.fn() }),
+    );
     stream.request("ui/begin", req);
     await vi.waitFor(() => expect(poll().status).toBe("stopped"));
     expect(launch).toHaveBeenCalledTimes(1);
     expect(useDriver).not.toHaveBeenCalled();
   });
+  it.each(["normal", "changed", "revoke", "lost", "cleanup"] as const)(
+    "holds the window until verification and closes the browser before completion (%s)",
+    async (scenario) => {
+      req.task.target = { mode: "browser", site: "https://parcel.test/ticket" };
+      req.task_digest = proof(req.task);
+      const order: string[] = [];
+      vi.spyOn(target, "prepareBrowser").mockResolvedValue(userWindow.pid);
+      vi.spyOn(lookup, "lookup").mockImplementationOnce(async (_, guard) => {
+        for (const step of ["fill", "query"] as const) {
+          await guard.ready(step);
+          await guard.sending(step, "before");
+          order.push(step);
+          await guard.verified(step, "after", step === "query" ? "2026-04-15" : undefined);
+        }
+        return "2026-04-15";
+      });
+      vi.mocked(withLocalApproval).mockImplementationOnce((control, work) => {
+        let watching = true;
+        vi.mocked(useDriver).mockImplementationOnce(async (_, _v, signal, _mode, use) => {
+          let value;
+          try {
+            value = await use(vi.fn());
+          } finally {
+            // end_session closes the browser while the native dialog holds its mutex.
+            order.push("end_session");
+            if (watching) control.stop("changed");
+            if (scenario === "revoke") control.local("revoke");
+          }
+          if (signal.aborted || scenario === "cleanup") throw new Error("unconfirmed close");
+          return { status: "completed", value };
+        });
+        return work({
+          launch: vi.fn(),
+          bind: async () => userWindow,
+          check: vi.fn(),
+          async releaseBrowser() {
+            order.push(control.step);
+            if (scenario === "changed") control.stop("changed");
+            if (scenario === "lost") throw new Error("no acknowledgement");
+            control.check();
+            watching = false;
+          },
+        });
+      });
+      stream.request("ui/begin", req);
+      for (const pending of ["launch", "fill", "query"]) {
+        await vi.waitFor(() => expect(poll().pending).toBe(pending));
+        allow(poll());
+      }
+      await vi.waitFor(() => expect(poll().status).toBe(scenario === "normal" ? "completed" : "unknown"));
+      expect(order).toEqual(["fill", "query", "verified", "end_session"]);
+      const final = poll();
+      expect(final.value).toBe(scenario === "normal" ? "2026-04-15" : null);
+      if (scenario === "revoke") expect(final.reason).toBe("revoked");
+      expect(stream.request("ui/receipt", identity(req))).toEqual(final);
+      expect(useDriver).toHaveBeenCalledTimes(1);
+    },
+  );
   it("binds each send to its original stream, consuming each permission once", async () => {
     expect(stream.request("ui/begin", req).status).toBe("active");
     await vi.waitFor(() => expect(poll().pending).toBe("fill"));

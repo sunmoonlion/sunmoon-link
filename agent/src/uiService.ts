@@ -31,7 +31,7 @@ async function execute(control: UiControl, pair: Pair, version: string) {
       const window = await host.bind(surface.mode === "browser" ? surface.preparedPid : undefined);
       await host.check();
       control.record("approved", window);
-      return lookup(
+      const value = await lookup(
         call,
         {
           check: () => host.check(),
@@ -49,6 +49,10 @@ async function execute(control: UiControl, pair: Pair, version: string) {
         { ...form, account },
         key,
       );
+      // end_session closes the owned window. End its focus watch while it
+      // still exists, keeping the dialog and its mutex until driver cleanup.
+      if (surface.mode === "browser") await host.releaseBrowser();
+      return value;
     });
   });
   if (outcome.status !== "completed") {
