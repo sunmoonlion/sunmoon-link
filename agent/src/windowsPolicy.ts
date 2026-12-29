@@ -1,3 +1,4 @@
+import { CODEX_VERSION } from "./enginePin.js";
 // Pinned exec-server 0.170.0 request boundary. Linux keeps its existing policy.
 import path from "node:path";
 import { isUnder, isUnderAny, uriToPath } from "./pathuri.js";
@@ -12,7 +13,7 @@ export const isReservedWindowsEnv = (key: string): boolean => /^(?:CODEX|SUNMOON
 // They never become remote overrides of the executor's environment.
 export function isClientWindowsEnvAnnotation(p: any, key: string): boolean {
   const value = p.env?.[key];
-  if (key === "CODEX_VERSION") return value === "0.170.0";
+  if (key === "CODEX_VERSION") return value === CODEX_VERSION;
   if (key === "CODEX_CI") return value === "1";
   if (key === "CODEX_SANDBOX_NETWORK_DISABLED") return value === "1" && p.sandbox?.permissions?.network === "restricted";
   if (["CODEX_THREAD_ID", "CODEX_SESSION_ID"].includes(key)) return uuid(p.metadata?.threadId) && value === p.metadata.threadId;

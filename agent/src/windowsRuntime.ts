@@ -1,3 +1,4 @@
+import { CODEX_VERSION } from "./enginePin.js";
 import fs from "node:fs";
 import path from "node:path";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
@@ -73,7 +74,7 @@ export class LocalRpc {
       ws.once("open", () => { clearTimeout(timer); resolve(); }); ws.once("error", () => { clearTimeout(timer); reject(new Error("executor connection failed")); });
     });
     const init = await rpc.call("initialize", { clientName: "sunmoon-agent-local-helper" });
-    if (init.error || init.result?.environmentInfo?.executorVersion !== "0.170.0") { rpc.close(); throw new Error("helper requires exec-server 0.170.0"); }
+    if (init.error || init.result?.environmentInfo?.executorVersion !== CODEX_VERSION) { rpc.close(); throw new Error("Helper executor version mismatch"); }
     ws.send(JSON.stringify({ method: "initialized", params: {} }));
     return rpc;
   }

@@ -1,3 +1,4 @@
+import { CODEX_VERSION } from "./enginePin.js";
 // Capability discovery is a real process/start, not a config-file guess.
 import fs from "node:fs";
 import os from "node:os";
@@ -48,7 +49,7 @@ export async function detectWindowsSandbox(home: string, roots: readonly string[
   const helper = locateWindowsHelper();
   const codex = locateCodex();
   const version = spawnSync(codex.codexBin, ["--version"], { env: windowsEnvironment(home), encoding: "utf8", windowsHide: true, timeout: 10000 });
-  if (version.status !== 0 || version.stdout.trim() !== "codex-cli 0.170.0" || codex.version !== "0.170.0") throw new Error("Agent requires bundled Codex 0.170.0");
+  if (version.status !== 0 || version.stdout.trim() !== `codex-cli ${CODEX_VERSION}` || codex.version !== CODEX_VERSION) throw new Error("Bundled Codex version mismatch");
   const elevatedSetupForHome = fs.existsSync(path.join(home, ".sandbox-secrets"));
   const config = path.join(home, "config.toml");
   if (!fs.existsSync(config)) fs.writeFileSync(config, 'sandbox_mode="read-only"\napproval_policy="never"\n[windows]\nsandbox="unelevated"\n');

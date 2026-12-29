@@ -34,7 +34,7 @@ import { killWindowsTree, WindowsFiles } from "./windowsRuntime.js";
 import { ProjectOperations } from "./projectOperations.js";
 import { LocalProjects } from "./localProjects.js";
 
-const VERSION = "0.5.9";
+import { LINK_VERSION as VERSION } from "./enginePin.js";
 const STATUS_PATH = path.join(CONFIG_DIR, "status.json");
 
 function arg(flag: string, argv: string[]): string | undefined {

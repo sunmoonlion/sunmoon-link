@@ -1,7 +1,7 @@
 // 会合点协议 v1（0004-relay）。代理与沙箱都只出站；会合点按 user 配对，逐消息透传。
 // 控制通道：代理 → 会合点 `/agent`；会合点用 {"type":"open","conn":ID} 通知代理开一条数据流。
 // 数据流：代理 → 会合点 `/agent-data?conn=ID`；沙箱 → 会合点 `/sandbox`。两端第一帧都是 hello。
-export const RELAY_PROTOCOL = 1;
+import { RELAY_PROTOCOL } from "./enginePin.js";
 export const PERMISSION_CAPABILITY = "local-permission-v1";
 
 /** No argv, environment, paths, tokens or model keys on the audit channel. */
