@@ -29,6 +29,36 @@ describe.skipIf(process.platform !== "linux")("Linux Link file RPC, private temp
     client.track({ id, method: "fs/readFile", params: { path: uri() } });
     client.observe(JSON.stringify({ id, result: { dataBase64: fs.readFileSync(target, "base64") } }));
   }
+  it("reports missing parents for new files, leaving directory creation to the executor", async () => {
+    const parent = path.join(root, "作品", "初稿");
+    target = path.join(parent, "结果.md");
+    expect(await write(1, "abc")).toMatchObject({ error: { code: -32004 } });
+    expect(fs.existsSync(path.dirname(parent))).toBe(false);
+    fs.mkdirSync(parent, { recursive: true });
+    expect(await write(1, "abc")).toMatchObject({ error: { code: -32001 } });
+    expect(fs.existsSync(target)).toBe(false);
+    expect(await write(2, "abc")).toEqual({ result: {} });
+    fs.rmSync(parent, { recursive: true });
+    expect(await write(2, "abc")).toEqual({ result: {} });
+    expect(await write(3, "changed")).toMatchObject({ error: { code: -32015 } });
+    expect(fs.existsSync(parent)).toBe(false);
+  });
+  it("does not signal directory creation through an alias, file or missing project", async () => {
+    const peer = path.join(base, "peer");
+    fs.mkdirSync(peer);
+    fs.symlinkSync(peer, path.join(root, "alias"));
+    fs.symlinkSync(path.join(peer, "absent"), path.join(root, "broken"));
+    fs.writeFileSync(path.join(root, "regular"), "x");
+    let id = 0;
+    for (const part of ["alias", "broken", "regular", ".git", ".codex"]) {
+      target = path.join(root, part, "absent", "note");
+      expect(await write(++id, "no")).toMatchObject({ error: { code: -32001 } });
+    }
+    fs.renameSync(root, path.join(base, "old"));
+    target = path.join(root, "nested", "note");
+    expect(await write(++id, "no")).toMatchObject({ error: { code: -32001 } });
+    expect(fs.readdirSync(peer)).toEqual([]);
+  });
   it("reads the actual executor response, refuses unseen and stale writes, and never replays a completed request", async () => {
     fs.writeFileSync(target, "abc");
     expect(await write(1, "old")).toMatchObject({ error: { code: -32015 } });

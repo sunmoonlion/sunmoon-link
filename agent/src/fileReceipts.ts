@@ -4,7 +4,7 @@ import path from "node:path";
 import { digest, isSnapshot, type FileSnapshot } from "./fileWrite.js";
 
 export type FileWriteScope = { config: string; owner: string; device: string; connection: string; recoveryScope?: () => string | undefined };
-type WorkerReply = { result?: any; error?: { code: number; message: string } };
+export type WorkerReply = { result?: { snapshot?: FileSnapshot }; error?: { code: number; message: string } };
 const error = (code: number, message: string) => ({ error: { code, message } });
 // A second Link stream may have observed the same version. Exclude other
 // in-process writers during verification, modification and read-back.
@@ -93,6 +93,12 @@ export class FileReceipts {
       let reply;
       try { reply = await execute(); }
       finally { writing.delete(request.target); }
+      // Only the initial live request can ask Codex to create parents.
+      // A lost reply stays a non-write. Never recreate a file read earlier.
+      if (reply.error?.code === -32004) {
+        finish(before ? "conflict" : "refused");
+        return before ? error(-32015, "file_changed") : reply;
+      }
       if (reply.error?.code === -32015 || reply.error?.code === -32001) {
         finish(reply.error.code === -32015 ? "conflict" : "refused");
         return reply;

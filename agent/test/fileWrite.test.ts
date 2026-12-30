@@ -134,6 +134,16 @@ describe("bridge receipt queries", () => {
   const key = digest(id);
   const paired = (connection: string, scope?: string, device = "device", owner = "owner") =>
     new FileReceipts({ config, owner, device, connection, recoveryScope: () => scope });
+  it("recovers a missing parent as a signed non-write, never a second directory request", async () => {
+    const missing = { error: { code: -32004, message: "missing directory" } };
+    const execute = vi.fn(async () => missing);
+    expect(await paired("first", "original").write(id, target, b("v1"), undefined, execute)).toEqual(missing);
+    const later = paired("later", "original");
+    const mac = createHmac("sha256", id).update("file-receipt-v1:refused").digest("hex");
+    expect(later.lookup(key)).toEqual({ state: "refused", mac });
+    expect((await later.write(id, target, b("v1"), undefined, execute)).error?.code).toBe(-32001);
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
   it("verifies pairing and policy across streams without reopening a file or transferring the signing id", async () => {
     const before = checkedWrite(target, b("v1"));
     const execute = vi.fn(async () => ({ result: { snapshot: checkedWrite(target, b("v2"), before) } }));

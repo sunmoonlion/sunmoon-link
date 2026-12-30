@@ -42,6 +42,11 @@ describe("stream-local Windows write basis", () => {
       expect((await call(stream, 4, "fs/readBlock", { handleId: "1", offset: 0, len: 3 })).result).toEqual({ chunk: "YWJj", eof: false });
       await call(stream, 5, "fs/writeFile", write);
       expect(worker).toHaveBeenLastCalledWith("fs/writeFile", { ...write, before: snapshot });
+      const missing = { error: { code: -32004, message: "missing directory" } };
+      worker.mockResolvedValueOnce(missing).mockResolvedValueOnce(missing);
+      const nested = { ...write, path: "file:///C:/Allowed/new/p.txt" };
+      expect(await call(first, 6, "fs/writeFile", nested)).toEqual({ id: 6, ...missing });
+      expect((await call(first, 7, "fs/writeFile", write)).error.code).toBe(-32015);
     } finally {
       worker.mockRestore();
       await Promise.all([first.close(), denied.close(), stream.close()]);

@@ -4,13 +4,17 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import { FileReceipts, type FileWriteScope } from "./fileReceipts.js";
+import { FileReceipts, type FileWriteScope, type WorkerReply } from "./fileReceipts.js";
 import { revisionOf } from "./fileRevision.js";
 import type { FileSnapshot } from "./fileWrite.js";
 import { wrapCommand } from "./outerSandbox.js";
 import { isUnder, isUnderAny, uriToPath } from "./pathuri.js";
 
 type Id = number | string;
+type WriteRequest = {
+  id: Id;
+  params: { path: string; dataBase64: string; sandbox: { cwd: string }; followSymlinks?: boolean | null };
+};
 type Read = { target: string; version: string; size: number; next: number; hash: Hash };
 type Options = { enabled: boolean; bwrap: string | null; codexHome: string; roots: () => readonly string[] };
 const refused = { error: { code: -32001, message: "file_write_refused" } };
@@ -55,6 +59,25 @@ function revision(target: string) {
   const file = fs.lstatSync(target, { bigint: true });
   if (fs.realpathSync.native(target) !== target || !file.isFile() || file.nlink !== 1n) throw new Error("not a regular file");
   return { target, version: revisionOf(target, file), size: Number(file.size) };
+}
+
+// Only a missing descendant of an existing project permits Codex to ask
+// for fs/createDirectory. A dangling link must never look like absence.
+function parentDirectory(target: string, cwd: string): "ready" | "missing" | "refused" {
+  const parent = path.dirname(target);
+  const project = path.resolve(fileURLToPath(cwd));
+  let dir = parent;
+  try {
+    for (;;) {
+      const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
+      if (stat) {
+        if (!stat.isDirectory() || fs.realpathSync.native(dir) !== dir) return "refused";
+        return dir === parent ? "ready" : "missing";
+      }
+      if (dir === project || path.dirname(dir) === dir) return "refused";
+      dir = path.dirname(dir);
+    }
+  } catch { return "refused"; }
 }
 
 // Observe successful reads on the existing executor channel. Do not broaden
@@ -119,7 +142,7 @@ export class LinuxFiles {
     } catch { /* no evidence for writing */ }
   }
 
-  async write({ id, params }: any) {
+  async write({ id, params }: WriteRequest): Promise<typeof refused | { result: Record<string, never> }> {
     const target = this.target(params?.path);
     if (!target || !(Number.isSafeInteger(id) || typeof id === "string") || typeof params.dataBase64 !== "string" ||
         Object.keys(params).some(k => !["path", "dataBase64", "sandbox", "followSymlinks"].includes(k)) ||
@@ -127,22 +150,22 @@ export class LinuxFiles {
         (params.followSymlinks != null && params.followSymlinks !== false) || (this.opts.enabled && !this.opts.bwrap)) return refused;
     const content = Buffer.from(params.dataBase64, "base64");
     if (content.toString("base64") !== params.dataBase64) return refused;
-    try {
-      const parent = path.dirname(target);
-      if (fs.realpathSync.native(parent) !== parent) return refused;
-    } catch { return refused; }
     const before = this.bases.get(target);
-    const reply = await this.receipts.write(id, target, content, before, () =>
-      this.execute({ target, dataBase64: params.dataBase64, before }));
+    const reply = await this.receipts.write(id, target, content, before, async () => {
+      const parent = parentDirectory(target, params.sandbox.cwd);
+      if (parent === "refused") return refused;
+      if (parent === "missing") return { error: { code: -32004, message: "No such file or directory (os error 2)" } };
+      return this.execute({ target, dataBase64: params.dataBase64, before });
+    });
     if (reply.error) return { error: reply.error };
     if (reply.result?.snapshot) this.bases.set(target, reply.result.snapshot);
     return { result: {} };
   }
 
-  private execute(input: object) {
+  private execute(input: { target: string; dataBase64: string; before?: FileSnapshot }): Promise<WorkerReply> {
     const worker = fileURLToPath(new URL("../dist/linuxWriteWorker.js", import.meta.url));
     const { argv } = wrapCommand([process.execPath, worker], { ...this.opts, roots: this.opts.roots() });
-    return new Promise<{ result?: any; error?: { code: number; message: string } }>((resolve, reject) => {
+    return new Promise<WorkerReply>((resolve, reject) => {
       const child = spawn(argv[0], argv.slice(1), { env: {}, stdio: ["pipe", "pipe", "ignore"], timeout: 30000 });
       let response = "";
       child.stdout.on("data", chunk => { response += chunk; });
